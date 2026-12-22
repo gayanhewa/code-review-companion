@@ -1,0 +1,55 @@
+{{define "title"}}{{.PR.Repo}}#{{.PR.Number}}{{end}}
+
+{{define "content"}}
+<article id="round" {{if .Live}}hx-get="/round/{{.Round.ID}}" hx-select="#round" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+  <div class="mb-1 flex items-center gap-3">
+    <h1 class="text-xl font-semibold text-white">{{.PR.Title}}</h1>
+    {{template "state" .PR.State}}
+  </div>
+  <p class="mb-6 text-sm text-slate-400">
+    <a href="{{.PR.URL}}" class="text-sky-300 hover:underline">{{.PR.Repo}}#{{.PR.Number}}</a>
+    by {{.PR.Author}} · round {{.Round.N}} · head <code>{{printf "%.7s" .Round.HeadSHA}}</code>
+    {{range .Runs}} · {{.Kind}}{{if .Model}} ({{.Model}}){{end}}: {{.Status}}{{end}}
+  </p>
+
+  {{if .Round.Summary}}
+  <section class="mb-8">
+    <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">Summary</h2>
+    <div class="whitespace-pre-wrap rounded border border-slate-800 bg-slate-900 p-4 text-sm">{{.Round.Summary}}</div>
+  </section>
+  {{end}}
+
+  {{if not .Total}}<p class="text-slate-400">No findings yet.</p>{{end}}
+
+  {{range .Groups}}{{if .Findings}}
+    {{if eq .Ruling "refuted"}}
+    <details class="mb-8">
+      <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide text-slate-400">Refuted ({{len .Findings}})</summary>
+      <div class="mt-3 space-y-3 opacity-70">{{range .Findings}}{{template "finding" .}}{{end}}</div>
+    </details>
+    {{else}}
+    <section class="mb-8">
+      <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">{{.Ruling}} ({{len .Findings}})</h2>
+      <div class="space-y-3">{{range .Findings}}{{template "finding" .}}{{end}}</div>
+    </section>
+    {{end}}
+  {{end}}{{end}}
+</article>
+{{end}}
+
+{{define "finding"}}
+<div class="rounded border border-slate-800 bg-slate-900 p-4 text-sm">
+  <div class="mb-2 flex items-center gap-3">
+    <span class="rounded px-2 py-0.5 text-xs font-medium
+      {{if eq .Severity "blocker"}}bg-rose-900 text-rose-200
+      {{else if eq .Severity "should-fix"}}bg-amber-900 text-amber-200
+      {{else}}bg-slate-800 text-slate-300{{end}}">{{.Severity}}</span>
+    {{if .File}}<code class="text-xs text-slate-400">{{.File}}{{if .LineStart}}:{{.LineStart}}{{if gt .LineEnd .LineStart}}-{{.LineEnd}}{{end}}{{end}}</code>{{end}}
+  </div>
+  <p class="mb-2 font-medium text-white">{{.Claim}}</p>
+  {{if .Snippet}}<pre class="mb-2 overflow-x-auto rounded bg-slate-950 p-3 text-xs">{{.Snippet}}</pre>{{end}}
+  <p class="whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Evidence:</span> {{.Evidence}}</p>
+  {{if .Suggestion}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Fix:</span> {{.Suggestion}}</p>{{end}}
+  {{if .RulingReason}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Judge:</span> {{.RulingReason}}</p>{{end}}
+</div>
+{{end}}

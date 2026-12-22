@@ -1,0 +1,275 @@
+package store
+
+import (
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schema string
+
+var ErrNotFound = errors.New("not found")
+
+type Store struct{ db *sql.DB }
+
+type PR struct {
+	ID                        int64
+	Repo                      string
+	Number                    int
+	URL, Title, Author, State string
+}
+
+type Round struct {
+	ID, PRID                  int64
+	N                         int
+	HeadSHA, BaseSHA, Summary string
+}
+
+type Run struct {
+	ID, RoundID         int64
+	Kind, Model, Status string
+}
+
+type Finding struct {
+	ID, RoundID, RunID          int64
+	File                        string
+	LineStart, LineEnd          int
+	Snippet, Severity           string
+	Claim, Evidence, Suggestion string
+	Ruling, RulingReason        string
+	Decision                    string
+}
+
+type QueueRow struct {
+	PR       PR
+	RoundID  int64
+	N        int
+	Findings int
+}
+
+func DefaultPath() string {
+	if p := os.Getenv("CRC_DB"); p != "" {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "crc", "crc.db")
+}
+
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	// WAL and an immediate write lock: the CLI and the web server share this file from separate processes.
+	db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return nil, err
+	}
+	if version == 0 {
+		if _, err := db.Exec(schema); err != nil {
+			return nil, err
+		}
+	}
+	return &Store{db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func notFound(what string, id int64, err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%s %d: %w", what, id, ErrNotFound)
+	}
+	return err
+}
+
+// AddPR registers the PR and returns its round for head. A head the latest
+// round hasn't seen opens the next round; opened reports whether it did.
+func (s *Store) AddPR(p PR, head, base string) (pr PR, round Round, opened bool, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec(`INSERT INTO pr (repo, number, url, title, author) VALUES (?,?,?,?,?)
+		ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title`,
+		p.Repo, p.Number, p.URL, p.Title, p.Author); err != nil {
+		return
+	}
+	if err = tx.QueryRow(`SELECT id, repo, number, url, title, author, state FROM pr WHERE repo = ? AND number = ?`,
+		p.Repo, p.Number).Scan(&pr.ID, &pr.Repo, &pr.Number, &pr.URL, &pr.Title, &pr.Author, &pr.State); err != nil {
+		return
+	}
+
+	err = tx.QueryRow(`SELECT id, pr_id, n, head_sha, base_sha, summary FROM round WHERE pr_id = ? ORDER BY n DESC LIMIT 1`,
+		pr.ID).Scan(&round.ID, &round.PRID, &round.N, &round.HeadSHA, &round.BaseSHA, &round.Summary)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err == nil && round.HeadSHA == head {
+		return pr, round, false, tx.Commit()
+	}
+
+	round = Round{PRID: pr.ID, N: round.N + 1, HeadSHA: head, BaseSHA: base}
+	res, err := tx.Exec(`INSERT INTO round (pr_id, n, head_sha, base_sha) VALUES (?,?,?,?)`, pr.ID, round.N, head, base)
+	if err != nil {
+		return
+	}
+	round.ID, _ = res.LastInsertId()
+	if _, err = tx.Exec(`UPDATE pr SET state = 'reviewing' WHERE id = ?`, pr.ID); err != nil {
+		return
+	}
+	pr.State = "reviewing"
+	return pr, round, true, tx.Commit()
+}
+
+func (s *Store) Round(id int64) (Round, PR, error) {
+	var r Round
+	var p PR
+	err := s.db.QueryRow(`SELECT r.id, r.pr_id, r.n, r.head_sha, r.base_sha, r.summary,
+		p.id, p.repo, p.number, p.url, p.title, p.author, p.state
+		FROM round r JOIN pr p ON p.id = r.pr_id WHERE r.id = ?`, id).Scan(
+		&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA, &r.Summary,
+		&p.ID, &p.Repo, &p.Number, &p.URL, &p.Title, &p.Author, &p.State)
+	return r, p, notFound("round", id, err)
+}
+
+func (s *Store) Queue() ([]QueueRow, error) {
+	rows, err := s.db.Query(`SELECT p.id, p.repo, p.number, p.url, p.title, p.author, p.state, r.id, r.n,
+		(SELECT count(*) FROM finding f WHERE f.round_id = r.id)
+		FROM pr p JOIN round r ON r.pr_id = p.id AND r.n = (SELECT max(n) FROM round WHERE pr_id = p.id)
+		ORDER BY p.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueueRow
+	for rows.Next() {
+		var q QueueRow
+		if err := rows.Scan(&q.PR.ID, &q.PR.Repo, &q.PR.Number, &q.PR.URL, &q.PR.Title, &q.PR.Author, &q.PR.State,
+			&q.RoundID, &q.N, &q.Findings); err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) run(id int64) (Run, error) {
+	var r Run
+	err := s.db.QueryRow(`SELECT id, round_id, kind, model, status FROM run WHERE id = ?`, id).
+		Scan(&r.ID, &r.RoundID, &r.Kind, &r.Model, &r.Status)
+	return r, notFound("run", id, err)
+}
+
+// StartRun returns the round's running run of this kind, starting one if there is none.
+func (s *Store) StartRun(roundID int64, kind, model string) (Run, bool, error) {
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM run WHERE round_id = ? AND kind = ? AND status = 'running'`, roundID, kind).Scan(&id)
+	if err == nil {
+		r, err := s.run(id)
+		return r, false, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Run{}, false, err
+	}
+	res, err := s.db.Exec(`INSERT INTO run (round_id, kind, model) SELECT id, ?, ? FROM round WHERE id = ?`, kind, model, roundID)
+	if err != nil {
+		return Run{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Run{}, false, notFound("round", roundID, sql.ErrNoRows)
+	}
+	id, _ = res.LastInsertId()
+	r, err := s.run(id)
+	return r, true, err
+}
+
+func (s *Store) FinishRun(id int64) (Run, bool, error) {
+	res, err := s.db.Exec(`UPDATE run SET status = 'finished', finished_at = datetime('now') WHERE id = ? AND status = 'running'`, id)
+	if err != nil {
+		return Run{}, false, err
+	}
+	r, err := s.run(id)
+	if err != nil {
+		return Run{}, false, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 1 && r.Kind == "adversarial" {
+		_, err = s.db.Exec(`UPDATE pr SET state = 'deciding'
+			WHERE state = 'reviewing' AND id = (SELECT pr_id FROM round WHERE id = ?)`, r.RoundID)
+	}
+	return r, n == 1, err
+}
+
+func (s *Store) Runs(roundID int64) ([]Run, error) {
+	rows, err := s.db.Query(`SELECT id, round_id, kind, model, status FROM run WHERE round_id = ? ORDER BY id`, roundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Run
+	for rows.Next() {
+		var r Run
+		if err := rows.Scan(&r.ID, &r.RoundID, &r.Kind, &r.Model, &r.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+const findingCols = `id, round_id, run_id, file, line_start, line_end, snippet, severity,
+	claim, evidence, suggestion, ruling, ruling_reason, decision`
+
+func scanFinding(row interface{ Scan(...any) error }) (Finding, error) {
+	var f Finding
+	err := row.Scan(&f.ID, &f.RoundID, &f.RunID, &f.File, &f.LineStart, &f.LineEnd, &f.Snippet, &f.Severity,
+		&f.Claim, &f.Evidence, &f.Suggestion, &f.Ruling, &f.RulingReason, &f.Decision)
+	return f, err
+}
+
+func (s *Store) AddFinding(f Finding) (Finding, error) {
+	res, err := s.db.Exec(`INSERT INTO finding (round_id, run_id, file, line_start, line_end, snippet, severity, claim, evidence, suggestion)
+		SELECT round_id, id, ?, ?, ?, ?, ?, ?, ?, ? FROM run WHERE id = ?`,
+		f.File, f.LineStart, f.LineEnd, f.Snippet, f.Severity, f.Claim, f.Evidence, f.Suggestion, f.RunID)
+	if err != nil {
+		return Finding{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Finding{}, notFound("run", f.RunID, sql.ErrNoRows)
+	}
+	id, _ := res.LastInsertId()
+	return s.Finding(id)
+}
+
+func (s *Store) Finding(id int64) (Finding, error) {
+	f, err := scanFinding(s.db.QueryRow(`SELECT `+findingCols+` FROM finding WHERE id = ?`, id))
+	return f, notFound("finding", id, err)
+}
+
+func (s *Store) Findings(roundID int64) ([]Finding, error) {
+	rows, err := s.db.Query(`SELECT `+findingCols+` FROM finding WHERE round_id = ? ORDER BY id`, roundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		f, err := scanFinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}

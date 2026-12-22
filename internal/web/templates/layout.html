@@ -1,0 +1,23 @@
+{{define "layout"}}<!doctype html>
+<html lang="en" class="bg-slate-950 text-slate-200">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{template "title" .}} · crc</title>
+  <script src="/static/tailwind.js"></script>
+  <script src="/static/htmx.min.js"></script>
+</head>
+<body class="mx-auto max-w-5xl p-6 font-sans">
+  <header class="mb-8 flex items-baseline gap-3">
+    <a href="/" class="text-lg font-semibold text-white">crc</a>
+    <span class="text-sm text-slate-400">code review companion</span>
+  </header>
+  <main>{{template "content" .}}</main>
+</body>
+</html>{{end}}
+
+{{define "state"}}<span class="rounded-full px-2 py-0.5 text-xs font-medium
+  {{if eq . "reviewing"}}bg-sky-900 text-sky-200
+  {{else if eq . "deciding"}}bg-amber-900 text-amber-200
+  {{else if eq . "re-review-needed"}}bg-rose-900 text-rose-200
+  {{else}}bg-slate-800 text-slate-300{{end}}">{{.}}</span>{{end}}

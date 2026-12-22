@@ -1,0 +1,142 @@
+package cli
+
+import (
+	"bytes"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"crc/internal/gh"
+)
+
+func setup(t *testing.T) func(args ...string) (string, int) {
+	t.Setenv("CRC_DB", filepath.Join(t.TempDir(), "crc.db"))
+	head := "aaa111"
+	fetch = func(url string) (gh.PR, error) {
+		return gh.PR{Repo: "acme/app", Number: 7, URL: url, Title: "Add rate limit", Author: "sam", HeadSHA: head, BaseSHA: "base00"}, nil
+	}
+	t.Cleanup(func() { fetch = gh.Fetch })
+	return func(args ...string) (string, int) {
+		if len(args) > 0 && args[0] == "push" {
+			head = args[1]
+			return "", 0
+		}
+		var out bytes.Buffer
+		code := Main(args, &out)
+		return out.String(), code
+	}
+}
+
+func want(t *testing.T, out string, subs ...string) {
+	t.Helper()
+	for _, s := range subs {
+		if !strings.Contains(out, s) {
+			t.Errorf("output missing %q:\n%s", s, out)
+		}
+	}
+}
+
+const url = "https://github.com/acme/app/pull/7"
+
+func TestA_review_driven_through_the_cli_reads_back_with_its_runs_and_findings(t *testing.T) {
+	crc := setup(t)
+
+	out, _ := crc("add", url)
+	want(t, out, "status: opened", "crc run start 1 --kind review")
+	crc("run", "start", "1", "--kind", "review", "--model", "fable")
+	out, code := crc("finding", "add", "1", "--severity", "blocker", "--file", "limit.go", "--line", "42",
+		"--claim", "Limiter is shared across tenants, so one tenant can starve the rest", "--evidence", "limit.go:42 keys by route only")
+	if code != 0 {
+		t.Fatalf("finding add failed:\n%s", out)
+	}
+	crc("run", "finish", "1")
+
+	out, _ = crc("round", "view", "1")
+	want(t, out,
+		"title: Add rate limit",
+		"runs[1]{id,kind,model,status}:\n  1,review,fable,finished",
+		`1,blocker,pending,undecided,limit.go,42,"Limiter is shared across tenants, so one tenant can starve the rest"`)
+	out, _ = crc("finding", "view", "1")
+	want(t, out, `evidence: "limit.go:42 keys by route only"`, "line_end: 42")
+	out, _ = crc()
+	want(t, out, "prs[1]{id,repo,number,title,state,round,findings}:\n  1,acme/app,7,Add rate limit,reviewing,1,1")
+}
+
+func TestAdding_a_known_pr_with_the_same_head_returns_the_existing_round(t *testing.T) {
+	crc := setup(t)
+	crc("add", url)
+
+	out, code := crc("add", url)
+
+	want(t, out, "id: 1", "n: 1", "no-op")
+	if code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+}
+
+func TestAdding_a_known_pr_after_the_author_pushes_opens_the_next_round(t *testing.T) {
+	crc := setup(t)
+	crc("add", url)
+	crc("push", "bbb222")
+
+	out, _ := crc("add", url)
+
+	want(t, out, "id: 2", "n: 2", "head_sha: bbb222", "status: opened")
+}
+
+func TestFinishing_the_adversarial_run_moves_the_pr_to_deciding(t *testing.T) {
+	crc := setup(t)
+	crc("add", url)
+	crc("run", "start", "1", "--kind", "adversarial")
+
+	crc("run", "finish", "1")
+
+	out, _ := crc("round", "view", "1")
+	want(t, out, "state: deciding")
+}
+
+func TestStarting_a_run_that_is_already_running_returns_it(t *testing.T) {
+	crc := setup(t)
+	crc("add", url)
+	crc("run", "start", "1", "--kind", "review")
+
+	out, code := crc("run", "start", "1", "--kind", "review")
+
+	want(t, out, "id: 1", "already running, no-op")
+	if code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+}
+
+func TestAn_unknown_flag_is_rejected_with_the_valid_flags_listed(t *testing.T) {
+	crc := setup(t)
+
+	out, code := crc("run", "start", "1", "--kid", "review")
+
+	want(t, out, "error: flag provided but not defined: -kid", "--kind  review or adversarial")
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestA_finding_with_an_unknown_severity_is_rejected(t *testing.T) {
+	crc := setup(t)
+
+	out, code := crc("finding", "add", "1", "--severity", "major", "--claim", "c", "--evidence", "e")
+
+	want(t, out, "error: --severity must be one of blocker, should-fix, nit, question")
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestA_finding_for_a_run_that_does_not_exist_is_an_error_with_a_way_out(t *testing.T) {
+	crc := setup(t)
+
+	out, code := crc("finding", "add", "9", "--severity", "nit", "--claim", "c", "--evidence", "e")
+
+	want(t, out, "error: run 9: not found", "Run `crc` to list PRs")
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+}

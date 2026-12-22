@@ -1,0 +1,89 @@
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"crc/internal/store"
+)
+
+func get(t *testing.T, st *store.Store, path string) (int, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	Handler(st).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec.Code, rec.Body.String()
+}
+
+func reviewInProgress(t *testing.T) (*store.Store, store.Run) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "crc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	_, round, _, err := st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
+		Title: "Add rate limit", Author: "sam"}, "aaa111", "base00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := st.StartRun(round.ID, "adversarial", "opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddFinding(store.Finding{RunID: run.ID, Severity: "blocker", File: "limit.go", LineStart: 42, LineEnd: 42,
+		Claim: "Limiter is shared across tenants", Evidence: "keys by route only"}); err != nil {
+		t.Fatal(err)
+	}
+	return st, run
+}
+
+func TestA_round_under_review_shows_its_findings_and_keeps_polling(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	code, body := get(t, st, "/round/1")
+
+	if code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", code, body)
+	}
+	for _, s := range []string{"Add rate limit", "Limiter is shared across tenants", "limit.go:42", `hx-trigger="every 2s"`} {
+		if !strings.Contains(body, s) {
+			t.Errorf("page missing %q", s)
+		}
+	}
+}
+
+func TestA_round_stops_polling_once_the_adversarial_run_finishes(t *testing.T) {
+	st, run := reviewInProgress(t)
+	st.FinishRun(run.ID)
+
+	_, body := get(t, st, "/round/1")
+
+	if strings.Contains(body, "hx-trigger") {
+		t.Error("page still polls after the review finished")
+	}
+}
+
+func TestThe_queue_lists_tracked_prs_with_their_finding_count(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, body := get(t, st, "/")
+
+	for _, s := range []string{"acme/app#7", `href="/round/1"`, "reviewing"} {
+		if !strings.Contains(body, s) {
+			t.Errorf("queue missing %q", s)
+		}
+	}
+}
+
+func TestA_round_that_does_not_exist_is_a_404(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	code, _ := get(t, st, "/round/99")
+
+	if code != http.StatusNotFound {
+		t.Errorf("status %d, want 404", code)
+	}
+}
