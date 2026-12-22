@@ -98,8 +98,10 @@ func syncPRs(st *store.Store) ([][]any, error) {
 		}
 		next := row.PR.State
 		switch {
-		case s.Closed:
+		// A review in progress stays put, so a merged or closed PR can still be reviewed.
+		case s.Closed && row.PR.State != "reviewing" && row.PR.State != "deciding":
 			next = "done"
+		case s.Closed:
 		case s.HeadSHA != row.HeadSHA:
 			next = "re-review-needed"
 		case s.Reviewed && row.PR.State == "staged":

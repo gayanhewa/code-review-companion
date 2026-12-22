@@ -238,14 +238,25 @@ func TestAn_author_push_flips_the_pr_to_re_review_needed(t *testing.T) {
 	want(t, out, "moved[1]{id,repo,number,from,to}:\n  1,acme/app,7,reviewing,re-review-needed")
 }
 
-func TestA_merged_pr_is_done(t *testing.T) {
+func TestA_pr_merged_after_the_review_was_sent_is_done(t *testing.T) {
 	crc := reviewWithOneFinding(t)
+	crc("round", "staged", "1", "--review-url", "https://github.com/acme/app/pull/7#pullrequestreview-1")
 	onGitHub(t, gh.State{HeadSHA: "aaa111", Closed: true})
 
 	crc("sync")
 
 	out, _ := crc("round", "view", "1")
 	want(t, out, "state: done")
+}
+
+func TestA_pr_merged_while_its_review_is_in_progress_stays_on_the_queue(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	onGitHub(t, gh.State{HeadSHA: "bbb222", Closed: true})
+
+	crc("sync")
+
+	out, _ := crc("round", "view", "1")
+	want(t, out, "state: reviewing")
 }
 
 func TestSubmitting_the_staged_review_moves_the_pr_to_waiting_on_author(t *testing.T) {
