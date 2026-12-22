@@ -138,7 +138,8 @@ const DispatchCommand = "dispatch_command"
 
 var defaults = map[string]string{
 	DispatchCommand: `rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"`,
-	CleanupCommand:  `rex window close "crc-$CRC_REPO-$CRC_NUMBER"`,
+	// A PR whose tab is already gone has nothing to clean up, so only close a tab that is listed.
+	CleanupCommand: `! rex window ls | grep -qF "crc-$CRC_REPO-$CRC_NUMBER" || rex window close "crc-$CRC_REPO-$CRC_NUMBER"`,
 }
 
 // CleanupCommand is the setting holding the shell command that closes a PR's terminal session.
