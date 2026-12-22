@@ -3,17 +3,23 @@
 {{define "content"}}
 <article id="round" hx-target="#round" hx-select="#round" hx-swap="outerHTML"
   {{if .Live}}hx-get="/round/{{.Round.ID}}" hx-trigger="every 2s"{{end}}>
-  <div class="mb-1 flex items-center gap-3">
-    <h1 class="text-xl font-semibold text-white">{{.PR.Title}}</h1>
-    {{template "state" .PR.State}}
-    <button type="button" hx-post="/pr/{{.PR.ID}}/archive" hx-vals='{"archived":"{{not .PR.Archived}}"}' hx-swap="none"
-      class="ml-auto rounded bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700">{{if .PR.Archived}}Restore{{else}}Archive{{end}}</button>
+  <div class="mb-2 flex items-start gap-3">
+    <h1 class="text-xl font-semibold leading-snug text-white">{{.PR.Title}}</h1>
+    <div class="ml-auto flex shrink-0 items-center gap-2 pt-1">
+      {{template "state" .PR.State}}
+      <button type="button" hx-post="/pr/{{.PR.ID}}/archive" hx-vals='{"archived":"{{not .PR.Archived}}"}' hx-swap="none"
+        class="rounded bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700">{{if .PR.Archived}}Restore{{else}}Archive{{end}}</button>
+    </div>
   </div>
-  <p class="mb-3 text-sm text-slate-400">
-    <a href="{{.PR.URL}}" class="text-sky-300 hover:underline">{{.PR.Repo}}#{{.PR.Number}}</a>
-    by {{.PR.Author}} · head <code>{{printf "%.7s" .Round.HeadSHA}}</code>
-    {{range .Runs}} · {{.Kind}}{{if .Model}} ({{.Model}}){{end}}: {{.Status}}{{end}}
-  </p>
+  <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-400">
+    <a href="{{.PR.URL}}" class="font-mono text-sky-300 hover:underline">{{.PR.Repo}}#{{.PR.Number}}</a>
+    <span>{{.PR.Author}}</span>
+    <code class="rounded bg-slate-900 px-1.5 py-0.5 text-xs text-slate-300">{{printf "%.7s" .Round.HeadSHA}}</code>
+    {{range .Runs}}
+    <span class="rounded border border-slate-800 px-2 py-0.5 font-mono text-xs">{{.Kind}}{{if .Model}} · {{.Model}}{{end}} ·
+      <span class="{{if eq .Status "running"}}text-sky-300{{else}}text-emerald-300{{end}}">{{.Status}}</span></span>
+    {{end}}
+  </div>
   <nav aria-label="Rounds" class="mb-6 flex gap-2 text-xs">
     {{range .Rounds}}
     <a href="/round/{{.ID}}" {{if eq .ID $.Round.ID}}aria-current="page"{{end}}
@@ -30,7 +36,7 @@
   {{end}}
 
   {{if .Total}}
-  <section aria-label="Verdict" class="mb-8 flex items-center gap-4 rounded border p-4
+  <section aria-label="Verdict" class="mb-6 flex items-center gap-4 rounded-lg border p-4
     {{if eq .Verdict "changes"}}border-rose-800 bg-rose-950{{else}}border-emerald-800 bg-emerald-950{{end}}">
     <div>
       <div class="text-xs uppercase tracking-wide text-slate-400">{{if .Round.VerdictOverride}}Your verdict{{else}}Proposed verdict{{end}}</div>
@@ -47,24 +53,24 @@
   {{end}}
 
   {{if .Round.Summary}}
-  <section class="mb-8">
-    <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">Summary</h2>
-    <div class="whitespace-pre-wrap rounded border border-slate-800 bg-slate-900 p-4 text-sm">{{.Round.Summary}}</div>
-  </section>
+  <details id="summary" class="mb-8 rounded-lg border border-slate-800 bg-slate-900" {{if not .Total}}open{{end}}>
+    <summary class="cursor-pointer px-4 py-2.5 text-sm font-semibold uppercase tracking-wide text-slate-400">Summary</summary>
+    <div class="md border-t border-slate-800 px-4 py-3 text-sm leading-relaxed text-slate-300">{{md .Round.Summary}}</div>
+  </details>
   {{end}}
 
   {{if not .Total}}<p class="text-slate-400">No findings yet.</p>{{end}}
 
   {{range .Groups}}{{if .Findings}}
     {{if eq .Ruling "refuted"}}
-    <details class="mb-8">
+    <details id="refuted" class="mb-8">
       <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide text-slate-400">Refuted ({{len .Findings}})</summary>
-      <div class="mt-3 space-y-3">{{range .Findings}}{{template "finding" .}}{{end}}</div>
+      <div class="mt-3 space-y-4">{{range .Findings}}{{template "finding" dict "F" . "Root" $}}{{end}}</div>
     </details>
     {{else}}
     <section class="mb-8">
       <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">{{if eq .Ruling "carried"}}Asked for last round{{else}}{{.Ruling}}{{end}} ({{len .Findings}})</h2>
-      <div class="space-y-3">{{range .Findings}}{{template "finding" .}}{{end}}</div>
+      <div class="space-y-4">{{range .Findings}}{{template "finding" dict "F" . "Root" $}}{{end}}</div>
     </section>
     {{end}}
   {{end}}{{end}}
@@ -86,28 +92,46 @@
   {{if eq .Finding.Decision .Value}}bg-slate-200 text-slate-900{{else}}bg-slate-800 text-slate-300 hover:bg-slate-700{{end}}">{{.Label}}</button>
 {{end}}
 
-{{define "finding"}}
-<div class="rounded border border-slate-800 bg-slate-900 p-4 text-sm {{if eq .Decision "drop"}}opacity-50{{end}}">
-  <div class="mb-2 flex items-center gap-3">
-    <span class="rounded px-2 py-0.5 text-xs font-medium
+{{define "part"}}
+<div class="mt-4">
+  <div class="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{{.Label}}</div>
+  <div class="md text-sm leading-relaxed text-slate-300">{{md .Text}}</div>
+</div>
+{{end}}
+
+{{define "finding"}}{{with .F}}
+<div id="finding-{{.ID}}" class="overflow-hidden rounded-lg border border-slate-800 bg-slate-900 {{if eq .Decision "drop"}}opacity-50{{end}}">
+  <div class="flex items-center gap-3 border-b border-slate-800 bg-slate-900/60 px-4 py-2">
+    <span class="shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium
       {{if eq .Severity "blocker"}}bg-rose-900 text-rose-200
       {{else if eq .Severity "should-fix"}}bg-amber-900 text-amber-200
       {{else}}bg-slate-800 text-slate-300{{end}}">{{.Severity}}</span>
-    {{if .CarriedFrom}}<span class="rounded px-2 py-0.5 text-xs font-medium
+    {{if .CarriedFrom}}<span class="shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium
       {{if eq .Resolution "fixed"}}bg-emerald-900 text-emerald-200
       {{else if eq .Resolution "n/a"}}bg-slate-800 text-slate-300
       {{else}}bg-rose-900 text-rose-200{{end}}">{{if eq .Resolution "n/a"}}not checked yet{{else}}{{.Resolution}}{{end}}</span>{{end}}
-    {{if .File}}<code class="text-xs text-slate-400">{{.File}}{{if .LineStart}}:{{.LineStart}}{{if gt .LineEnd .LineStart}}-{{.LineEnd}}{{end}}{{end}}</code>{{end}}
-    <div class="ml-auto flex gap-2">
+    {{if .File}}
+    <a href="{{blob $.Root.PR $.Root.Round .}}" title="{{.File}}" class="flex min-w-0 font-mono text-xs hover:underline">
+      <span class="truncate text-slate-500">{{dir .File}}</span><span class="shrink-0 text-sky-300">{{base .File}}{{if .LineStart}}:{{.LineStart}}{{if gt .LineEnd .LineStart}}-{{.LineEnd}}{{end}}{{end}}</span>
+    </a>
+    {{else}}<span class="text-xs text-slate-500">whole PR</span>{{end}}
+    <div class="ml-auto flex shrink-0 items-center gap-2">
+      <span class="font-mono text-xs text-slate-600">#{{.ID}}</span>
       {{template "decide" dict "Finding" . "Value" "keep" "Label" "Keep"}}
       {{template "decide" dict "Finding" . "Value" "drop" "Label" "Drop"}}
     </div>
   </div>
-  <p class="mb-2 font-medium text-white">{{.Claim}}</p>
-  {{if .Snippet}}<pre class="mb-2 overflow-x-auto rounded bg-slate-950 p-3 text-xs">{{.Snippet}}</pre>{{end}}
-  <p class="whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Evidence:</span> {{.Evidence}}</p>
-  {{if .Suggestion}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Fix:</span> {{.Suggestion}}</p>{{end}}
-  {{if .RulingReason}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Judge:</span> {{.RulingReason}}</p>{{end}}
-  {{if .ResolutionNote}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">This round:</span> {{.ResolutionNote}}</p>{{end}}
+  <div class="px-4 py-4">
+    <p class="text-[15px] font-medium leading-snug text-white">{{.Claim}}</p>
+    {{if .Snippet}}
+    <div class="mt-3 overflow-x-auto rounded-md border border-slate-800 bg-slate-950 py-2 font-mono text-xs leading-5">
+      {{range numbered .Snippet .LineStart}}<div class="flex"><span class="w-12 shrink-0 select-none pr-3 text-right text-slate-600">{{if $.F.LineStart}}{{.N}}{{end}}</span><span class="whitespace-pre pr-4 text-slate-200">{{.Text}}</span></div>{{end}}
+    </div>
+    {{end}}
+    {{template "part" dict "Label" "Evidence" "Text" .Evidence}}
+    {{if .Suggestion}}{{template "part" dict "Label" "Suggested fix" "Text" .Suggestion}}{{end}}
+    {{if .RulingReason}}{{template "part" dict "Label" (printf "Judge · %s" .Ruling) "Text" .RulingReason}}{{end}}
+    {{if .ResolutionNote}}{{template "part" dict "Label" "This round" "Text" .ResolutionNote}}{{end}}
+  </div>
 </div>
-{{end}}
+{{end}}{{end}}

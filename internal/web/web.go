@@ -37,16 +37,7 @@ var pages = map[string]*template.Template{
 }
 
 func page(name string) *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{"dict": dict}).
-		ParseFS(files, "templates/layout.html", "templates/"+name))
-}
-
-func dict(kv ...any) map[string]any {
-	m := map[string]any{}
-	for i := 0; i+1 < len(kv); i += 2 {
-		m[kv[i].(string)] = kv[i+1]
-	}
-	return m
+	return template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+name))
 }
 
 type group struct {

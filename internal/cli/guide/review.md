@@ -79,9 +79,11 @@ carried findings, this is a re-review: see the last section.
   Mark each confirmed, wrong or overstated. A wrong claim is a finding even
   when the code is correct.
 
-Write the summary to a scratch file as plain text: what the PR does with one
+Write the summary to a scratch file as Markdown: what the PR does with one
 concrete before/after example, the AC table, the claims check, the tools you
-used, and what was not checked. Then:
+used, and what was not checked. The page renders it, so use `##` headings, a
+real table for the ACs, bullets, backticks around every identifier, path and
+value, and fenced blocks for code or output. Then:
 
 ```
 crc round summary <round> --file <path>
@@ -141,6 +143,11 @@ crc finding add <run> --severity blocker|should-fix|nit|question \
 
 - `--file` and `--line` must sit inside the diff. Leave them off for a
   PR-level or out-of-diff finding.
+- `--snippet` is the code at `--line` to `--line-end`, copied as is with its
+  indentation. The page numbers its lines from `--line`.
+- `--evidence` and `--suggestion` render as Markdown. Short paragraphs or
+  bullets, backticks around identifiers and `file:line`, a fenced block for
+  code, SQL or command output. A suggested code change goes in a fenced block.
 - The claim is one sentence a teammate could read as a review comment.
 - Never record a claim you haven't checked. Unsure goes in as `question`,
   with what you checked and what is still open.

@@ -430,3 +430,34 @@ func TestReviewing_an_archived_pr_again_brings_it_back(t *testing.T) {
 		t.Error("the PR is still archived")
 	}
 }
+
+func TestReview_text_renders_as_markdown_and_keeps_generic_types(t *testing.T) {
+	got := string(md("Returns `Task<IList<Row>>` here.\n\nPlain List<int> too.\n\n| AC | Met |\n|---|---|\n| 1 | yes |\n\n<script>alert(1)</script>"))
+
+	for _, s := range []string{"<code>Task&lt;IList&lt;Row&gt;&gt;</code>", "Plain List&lt;int&gt; too.", "<table>", "&lt;script&gt;"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("rendered text missing %q:\n%s", s, got)
+		}
+	}
+	if strings.Contains(got, "<script>") {
+		t.Errorf("raw HTML came through:\n%s", got)
+	}
+}
+
+func TestA_finding_links_its_lines_on_github_at_the_reviewed_commit(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, body := get(t, st, "/round/1")
+
+	if !strings.Contains(body, `href="https://github.com/acme/app/blob/aaa111/limit.go#L42"`) {
+		t.Errorf("no link to the finding's lines:\n%s", body)
+	}
+}
+
+func TestA_tilde_in_review_text_is_not_a_strikethrough(t *testing.T) {
+	got := string(md("dotnet test --filter Name~FeeRollup|Name~CostRollup"))
+
+	if strings.Contains(got, "<del>") {
+		t.Errorf("struck out:\n%s", got)
+	}
+}

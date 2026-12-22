@@ -2,7 +2,10 @@ module crc
 
 go 1.27.4
 
-require modernc.org/sqlite v1.64.0
+require (
+	github.com/yuin/goldmark v1.8.8
+	modernc.org/sqlite v1.64.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
