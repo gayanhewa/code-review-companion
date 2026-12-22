@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +24,10 @@ import (
 //go:embed static templates
 var files embed.FS
 
-var fetch = gh.Fetch
+var (
+	fetch  = gh.Fetch
+	repoOf = gh.RepoOfDir
+)
 
 var pages = map[string]*template.Template{
 	"queue":    page("queue.html"),
@@ -134,26 +138,117 @@ func Handler(st *store.Store) http.Handler {
 		renderRound(w, st, id, "")
 	})
 
-	settings := func(w http.ResponseWriter, notice string) {
-		cmd, err := st.Setting(store.DispatchCommand)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		render(w, "settings", map[string]any{"DispatchCommand": cmd, "Notice": notice})
-	}
-	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { settings(w, "") })
+	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { renderSettings(w, st, "", "") })
+
 	mux.HandleFunc("POST /settings", func(w http.ResponseWriter, r *http.Request) {
 		if !trusted(w, r) {
 			return
 		}
-		if err := st.SetSetting(store.DispatchCommand, strings.TrimSpace(r.FormValue("dispatch_command"))); err != nil {
+		name := r.FormValue("review_skill")
+		if name != "" && !hasSkill(globalSkills(), name) {
+			renderSettings(w, st, "", "There is no global skill named "+name+".")
+			return
+		}
+		err := st.SetSetting(store.DispatchCommand, strings.TrimSpace(r.FormValue("dispatch_command")))
+		if err == nil {
+			err = st.SetSetting(store.ReviewSkill, name)
+		}
+		if err != nil {
 			fail(w, err)
 			return
 		}
-		settings(w, "Saved.")
+		renderSettings(w, st, "Saved.", "")
+	})
+
+	mux.HandleFunc("POST /settings/repo", func(w http.ResponseWriter, r *http.Request) {
+		if !trusted(w, r) {
+			return
+		}
+		dir := strings.TrimSpace(r.FormValue("dir"))
+		if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(dir, "~/") {
+			dir = filepath.Join(home, dir[2:])
+		}
+		if info, err := os.Stat(dir); !filepath.IsAbs(dir) || err != nil || !info.IsDir() {
+			renderSettings(w, st, "", dir+" is not a folder on this machine. Give its full path.")
+			return
+		}
+		name, err := repoOf(dir)
+		if err != nil {
+			renderSettings(w, st, "", err.Error())
+			return
+		}
+		mapped := r.FormValue("skill")
+		if mapped != "" && !hasSkill(skillsIn(dir), mapped) && !hasSkill(globalSkills(), mapped) {
+			renderSettings(w, st, "", "There is no skill named "+mapped+" in "+name+" or globally.")
+			return
+		}
+		if err := st.SaveRepo(store.Repo{Name: name, Dir: dir, Skill: mapped}); err != nil {
+			fail(w, err)
+			return
+		}
+		renderSettings(w, st, "Saved "+name+".", "")
+	})
+
+	mux.HandleFunc("POST /settings/repo/delete", func(w http.ResponseWriter, r *http.Request) {
+		if !trusted(w, r) {
+			return
+		}
+		if err := st.DeleteRepo(r.FormValue("name")); err != nil {
+			fail(w, err)
+			return
+		}
+		renderSettings(w, st, "Removed "+r.FormValue("name")+".", "")
 	})
 	return mux
+}
+
+type repoView struct {
+	store.Repo
+	Skills []skill
+}
+
+func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem string) {
+	cmd, err := st.Setting(store.DispatchCommand)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	fallback, err := st.Setting(store.ReviewSkill)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	repos, err := st.Repos()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	views := make([]repoView, len(repos))
+	for i, r := range repos {
+		views[i] = repoView{r, skillsIn(r.Dir)}
+	}
+	render(w, "settings", map[string]any{
+		"DispatchCommand": cmd, "ReviewSkill": fallback, "Global": globalSkills(), "Repos": views,
+		"Notice": notice, "Problem": problem,
+	})
+}
+
+// reviewPrompt opens the dispatched session. The skill mapped to the repository wins,
+// then the global fallback, then crc's built-in guide alone.
+func reviewPrompt(st *store.Store, pr store.PR, repo store.Repo) (string, error) {
+	name := repo.Skill
+	if name == "" {
+		var err error
+		if name, err = st.Setting(store.ReviewSkill); err != nil {
+			return "", err
+		}
+	}
+	if name == "" {
+		return "Review this pull request with crc: " + pr.URL + ". First run 'crc guide review' and follow it exactly.", nil
+	}
+	return "Review this pull request: " + pr.URL + ". Use the '" + name + "' skill for how to review in this repository. " +
+		"Record the review in crc as you go: first run 'crc guide review' and follow its steps for registering, " +
+		"recording findings, the adversarial pass and the hand over.", nil
 }
 
 // dispatch runs the user's dispatch command to start a review of pr in a terminal session.
@@ -166,11 +261,24 @@ func dispatch(st *store.Store, pr store.PR) error {
 	if cmdline == "" {
 		return errors.New("no dispatch command is set. Add one in Settings")
 	}
+	repos, err := st.Repos()
+	if err != nil {
+		return err
+	}
+	at := slices.IndexFunc(repos, func(r store.Repo) bool { return r.Name == pr.Repo })
+	if at < 0 {
+		return fmt.Errorf("%s has no folder set. Add the repository in Settings", pr.Repo)
+	}
+	prompt, err := reviewPrompt(st, pr, repos[at])
+	if err != nil {
+		return err
+	}
 	owner, repo, _ := strings.Cut(pr.Repo, "/")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
-	cmd.Env = append(os.Environ(), "CRC_URL="+pr.URL, "CRC_OWNER="+owner, "CRC_REPO="+repo, "CRC_NUMBER="+strconv.Itoa(pr.Number))
+	cmd.Env = append(os.Environ(), "CRC_URL="+pr.URL, "CRC_OWNER="+owner, "CRC_REPO="+repo, "CRC_NUMBER="+strconv.Itoa(pr.Number),
+		"CRC_DIR="+repos[at].Dir, "CRC_PROMPT="+prompt)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")

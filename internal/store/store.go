@@ -114,6 +114,7 @@ func Open(path string) (*Store, error) {
 		schema,
 		`ALTER TABLE finding ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''`,
 		`CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+		`CREATE TABLE repo (name TEXT PRIMARY KEY, dir TEXT NOT NULL, skill TEXT NOT NULL DEFAULT '')`,
 	}
 	// schema.sql is always the latest shape, so a new database skips the steps after it.
 	if version == 0 {
@@ -124,7 +125,7 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 3`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 4`); err != nil {
 		return nil, err
 	}
 	return &Store{db}, nil
@@ -134,7 +135,41 @@ func Open(path string) (*Store, error) {
 const DispatchCommand = "dispatch_command"
 
 var defaults = map[string]string{
-	DispatchCommand: `rex window new "pr-$CRC_NUMBER" -c ~/Workspace/"$CRC_REPO" --focus=false -- claude "Review this pull request with crc: $CRC_URL. First run 'crc guide review' and follow it exactly."`,
+	DispatchCommand: `rex window new "pr-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"`,
+}
+
+// ReviewSkill is the setting naming the review skill used when a repository maps none.
+const ReviewSkill = "review_skill"
+
+// Repo is a repository crc reviews: where it is checked out, and the review skill mapped to it.
+type Repo struct{ Name, Dir, Skill string }
+
+func (s *Store) Repos() ([]Repo, error) {
+	rows, err := s.db.Query(`SELECT name, dir, skill FROM repo ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Repo
+	for rows.Next() {
+		var r Repo
+		if err := rows.Scan(&r.Name, &r.Dir, &r.Skill); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveRepo(r Repo) error {
+	_, err := s.db.Exec(`INSERT INTO repo (name, dir, skill) VALUES (?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET dir = excluded.dir, skill = excluded.skill`, r.Name, r.Dir, r.Skill)
+	return err
+}
+
+func (s *Store) DeleteRepo(name string) error {
+	_, err := s.db.Exec(`DELETE FROM repo WHERE name = ?`, name)
+	return err
 }
 
 func (s *Store) Setting(key string) (string, error) {

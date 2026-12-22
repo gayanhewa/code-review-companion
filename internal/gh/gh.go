@@ -16,6 +16,21 @@ type PR struct {
 	URL, Title, Author, HeadSHA, BaseSHA string
 }
 
+var remoteURL = regexp.MustCompile(`github\.com[:/]([^/]+/[^/]+?)(\.git)?$`)
+
+// RepoOfDir names the GitHub repository checked out in dir, from its origin remote.
+func RepoOfDir(dir string) (string, error) {
+	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return "", fmt.Errorf("%s is not a git checkout with an origin remote", dir)
+	}
+	m := remoteURL.FindStringSubmatch(strings.TrimSpace(string(out)))
+	if m == nil {
+		return "", fmt.Errorf("the origin remote of %s is not a GitHub repository", dir)
+	}
+	return m[1], nil
+}
+
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/(\d+)`)
 
 type State struct {

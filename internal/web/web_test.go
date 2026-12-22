@@ -27,6 +27,7 @@ func reviewInProgress(t *testing.T) (*store.Store, store.Run) {
 	}
 	t.Cleanup(func() { st.Close() })
 	st.SetSetting(store.DispatchCommand, "true")
+	st.SaveRepo(store.Repo{Name: "acme/app", Dir: t.TempDir()})
 	_, round, _, err := st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
 		Title: "Add rate limit", Author: "sam"}, "aaa111", "base00")
 	if err != nil {
@@ -216,7 +217,7 @@ func TestA_pr_url_cannot_inject_into_the_dispatch_command(t *testing.T) {
 func TestA_saved_dispatch_command_is_shown_back(t *testing.T) {
 	st, _ := reviewInProgress(t)
 
-	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude", true)
+	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&review_skill=", true)
 
 	if !strings.Contains(body, "tmux new-window claude") || !strings.Contains(body, "Saved.") {
 		t.Errorf("settings page does not show the saved command:\n%s", body)
@@ -268,5 +269,104 @@ func TestA_round_that_does_not_exist_is_a_404(t *testing.T) {
 
 	if code != http.StatusNotFound {
 		t.Errorf("status %d, want 404", code)
+	}
+}
+
+func projectWithSkill(t *testing.T, name string) string {
+	t.Helper()
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, ".claude", "skills", name), 0o755)
+	os.WriteFile(filepath.Join(dir, ".claude", "skills", name, "SKILL.md"),
+		[]byte("---\nname: "+name+"\ndescription: >\n  Reviews changes the way this team does.\n---\nbody\n"), 0o644)
+	repoOf = func(string) (string, error) { return "acme/app", nil }
+	t.Cleanup(func() { repoOf = gh.RepoOfDir })
+	return dir
+}
+
+func dispatchedPrompt(t *testing.T, st *store.Store) string {
+	t.Helper()
+	seen := filepath.Join(t.TempDir(), "prompt")
+	st.SetSetting(store.DispatchCommand, `echo "$CRC_DIR|$CRC_PROMPT" > `+seen)
+	post(t, st, "/round/1/dispatch", "", true)
+	got, _ := os.ReadFile(seen)
+	return string(got)
+}
+
+func TestAdding_a_folder_names_its_repository_and_offers_the_projects_skills(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	dir := projectWithSkill(t, "team-review")
+
+	_, body := post(t, st, "/settings/repo", "dir="+dir, true)
+
+	for _, s := range []string{"Saved acme/app.", dir, `label="In this project"`, "team-review: Reviews changes the way this team does."} {
+		if !strings.Contains(body, s) {
+			t.Errorf("settings page missing %q", s)
+		}
+	}
+}
+
+func TestA_review_opens_in_the_repositorys_folder_with_its_mapped_skill(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	dir := projectWithSkill(t, "team-review")
+	st.SetSetting(store.ReviewSkill, "global-review")
+	post(t, st, "/settings/repo", "dir="+dir+"&skill=team-review", true)
+
+	got := dispatchedPrompt(t, st)
+
+	if !strings.HasPrefix(got, dir+"|") || !strings.Contains(got, "Use the 'team-review' skill") || !strings.Contains(got, "crc guide review") {
+		t.Errorf("dispatched %q", got)
+	}
+}
+
+func TestA_repository_with_no_mapped_skill_falls_back_to_the_global_one(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetSetting(store.ReviewSkill, "global-review")
+
+	got := dispatchedPrompt(t, st)
+
+	if !strings.Contains(got, "Use the 'global-review' skill") {
+		t.Errorf("dispatched %q", got)
+	}
+}
+
+func TestWith_no_skill_anywhere_the_session_follows_the_built_in_guide(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	got := dispatchedPrompt(t, st)
+
+	if !strings.Contains(got, "Review this pull request with crc: https://github.com/acme/app/pull/7. First run 'crc guide review'") {
+		t.Errorf("dispatched %q", got)
+	}
+}
+
+func TestA_pr_from_a_repository_that_is_not_set_up_is_not_dispatched(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.DeleteRepo("acme/app")
+
+	_, body := post(t, st, "/round/1/dispatch", "", true)
+
+	if !strings.Contains(body, "Not dispatched: acme/app has no folder set. Add the repository in Settings") {
+		t.Errorf("page does not say why:\n%s", body)
+	}
+}
+
+func TestA_folder_that_does_not_exist_is_refused(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, body := post(t, st, "/settings/repo", "dir=/no/such/folder", true)
+
+	if !strings.Contains(body, "/no/such/folder is not a folder on this machine") {
+		t.Errorf("no refusal shown:\n%s", body)
+	}
+}
+
+func TestA_skill_that_exists_nowhere_cannot_be_mapped(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	dir := projectWithSkill(t, "team-review")
+
+	_, body := post(t, st, "/settings/repo", "dir="+dir+"&skill=made-up-skill-xyz", true)
+
+	if !strings.Contains(body, "There is no skill named made-up-skill-xyz") {
+		t.Errorf("no refusal shown:\n%s", body)
 	}
 }

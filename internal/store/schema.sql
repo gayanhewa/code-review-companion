@@ -60,3 +60,9 @@ CREATE TABLE setting (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE repo (
+  name   TEXT PRIMARY KEY,
+  dir    TEXT NOT NULL,
+  skill  TEXT NOT NULL DEFAULT ''
+);
