@@ -27,6 +27,7 @@ func reviewInProgress(t *testing.T) (*store.Store, store.Run) {
 	}
 	t.Cleanup(func() { st.Close() })
 	st.SetSetting(store.DispatchCommand, "true")
+	st.SetSetting(store.CleanupCommand, "")
 	st.SaveRepo(store.Repo{Name: "acme/app", Dir: t.TempDir()})
 	_, round, _, err := st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
 		Title: "Add rate limit", Author: "sam"}, "aaa111", "base00")
@@ -217,7 +218,7 @@ func TestA_pr_url_cannot_inject_into_the_dispatch_command(t *testing.T) {
 func TestA_saved_dispatch_command_is_shown_back(t *testing.T) {
 	st, _ := reviewInProgress(t)
 
-	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&review_skill=", true)
+	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&cleanup_command=&review_skill=", true)
 
 	if !strings.Contains(body, "tmux new-window claude") || !strings.Contains(body, "Saved.") {
 		t.Errorf("settings page does not show the saved command:\n%s", body)
@@ -368,5 +369,64 @@ func TestA_skill_that_exists_nowhere_cannot_be_mapped(t *testing.T) {
 
 	if !strings.Contains(body, "There is no skill named made-up-skill-xyz") {
 		t.Errorf("no refusal shown:\n%s", body)
+	}
+}
+
+func TestArchiving_a_pr_takes_it_off_the_queue_and_closes_its_terminal_session(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	seen := filepath.Join(t.TempDir(), "closed")
+	st.SetSetting(store.CleanupCommand, `echo "$CRC_REPO-$CRC_NUMBER" > `+seen)
+
+	post(t, st, "/pr/1/archive", "archived=true", true)
+
+	_, queue := get(t, st, "/")
+	_, archived := get(t, st, "/?archived")
+	if strings.Contains(queue, "acme/app#7") || !strings.Contains(archived, "acme/app#7") {
+		t.Error("the PR should be on the archived list only")
+	}
+	if got, _ := os.ReadFile(seen); string(got) != "app-7\n" {
+		t.Errorf("cleanup command saw %q", got)
+	}
+}
+
+func TestA_failing_cleanup_still_archives_and_says_what_failed(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetSetting(store.CleanupCommand, "echo no such tab >&2; exit 1")
+
+	req := httptest.NewRequest(http.MethodPost, "/pr/1/archive", strings.NewReader("archived=true"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Host = "127.0.0.1:7777"
+	rec := httptest.NewRecorder()
+	Handler(st).ServeHTTP(rec, req)
+
+	pr, _ := st.PR(1)
+	_, page := get(t, st, rec.Header().Get("HX-Redirect"))
+	if !pr.Archived || !strings.Contains(page, "Archived, but the cleanup command failed: no such tab") {
+		t.Errorf("archived %v, redirect %q", pr.Archived, rec.Header().Get("HX-Redirect"))
+	}
+}
+
+func TestRestoring_an_archived_pr_puts_it_back_on_the_queue(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetArchived(1, true)
+
+	post(t, st, "/pr/1/archive", "archived=false", true)
+
+	_, queue := get(t, st, "/")
+	if !strings.Contains(queue, "acme/app#7") {
+		t.Error("the PR did not come back")
+	}
+}
+
+func TestReviewing_an_archived_pr_again_brings_it_back(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetArchived(1, true)
+
+	st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", Title: "Add rate limit", Author: "sam"}, "bbb222", "base00")
+
+	pr, _ := st.PR(1)
+	if pr.Archived {
+		t.Error("the PR is still archived")
 	}
 }

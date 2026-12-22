@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,12 +59,40 @@ func Handler(st *store.Store) http.Handler {
 	mux.Handle("GET /static/", http.FileServerFS(files))
 
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		q, err := st.Queue()
+		archived := r.URL.Query().Has("archived")
+		list := st.Queue
+		if archived {
+			list = st.Archived
+		}
+		q, err := list()
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		render(w, "queue", q)
+		render(w, "queue", map[string]any{"Rows": q, "Archived": archived, "Note": r.URL.Query().Get("note")})
+	})
+
+	// Archiving a PR also closes its terminal session. A cleanup that fails does not undo the archive.
+	mux.HandleFunc("POST /pr/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := mutation(w, r, "archived", "true", "false")
+		if !ok {
+			return
+		}
+		pr, err := st.PR(id)
+		if err == nil {
+			err = st.SetArchived(id, r.FormValue("archived") == "true")
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		to := "/"
+		if r.FormValue("archived") == "false" {
+			to = "/?archived"
+		} else if _, err := hook(st, store.CleanupCommand, pr); err != nil {
+			to = "/?note=" + url.QueryEscape("Archived, but "+err.Error())
+		}
+		w.Header().Set("HX-Redirect", to)
 	})
 
 	mux.HandleFunc("POST /pr", func(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +180,9 @@ func Handler(st *store.Store) http.Handler {
 		}
 		err := st.SetSetting(store.DispatchCommand, strings.TrimSpace(r.FormValue("dispatch_command")))
 		if err == nil {
+			err = st.SetSetting(store.CleanupCommand, strings.TrimSpace(r.FormValue("cleanup_command")))
+		}
+		if err == nil {
 			err = st.SetSetting(store.ReviewSkill, name)
 		}
 		if err != nil {
@@ -213,6 +245,11 @@ func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem stri
 		fail(w, err)
 		return
 	}
+	cleanup, err := st.Setting(store.CleanupCommand)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	fallback, err := st.Setting(store.ReviewSkill)
 	if err != nil {
 		fail(w, err)
@@ -228,7 +265,7 @@ func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem stri
 		views[i] = repoView{r, skillsIn(r.Dir)}
 	}
 	render(w, "settings", map[string]any{
-		"DispatchCommand": cmd, "ReviewSkill": fallback, "Global": globalSkills(), "Repos": views,
+		"DispatchCommand": cmd, "CleanupCommand": cleanup, "ReviewSkill": fallback, "Global": globalSkills(), "Repos": views,
 		"Notice": notice, "Problem": problem,
 	})
 }
@@ -251,16 +288,8 @@ func reviewPrompt(st *store.Store, pr store.PR, repo store.Repo) (string, error)
 		"recording findings, the adversarial pass and the hand over.", nil
 }
 
-// dispatch runs the user's dispatch command to start a review of pr in a terminal session.
-// The PR reaches the command as environment variables, never spliced into the shell text.
+// dispatch starts a review of pr in a terminal session, in the repository's folder.
 func dispatch(st *store.Store, pr store.PR) error {
-	cmdline, err := st.Setting(store.DispatchCommand)
-	if err != nil {
-		return err
-	}
-	if cmdline == "" {
-		return errors.New("no dispatch command is set. Add one in Settings")
-	}
 	repos, err := st.Repos()
 	if err != nil {
 		return err
@@ -273,21 +302,35 @@ func dispatch(st *store.Store, pr store.PR) error {
 	if err != nil {
 		return err
 	}
+	ran, err := hook(st, store.DispatchCommand, pr, "CRC_DIR="+repos[at].Dir, "CRC_PROMPT="+prompt)
+	if err == nil && !ran {
+		err = errors.New("no dispatch command is set. Add one in Settings")
+	}
+	return err
+}
+
+// hook runs one of the user's shell commands for pr, and reports false when none is set.
+// The PR reaches the command as environment variables, never spliced into the shell text.
+func hook(st *store.Store, setting string, pr store.PR, env ...string) (bool, error) {
+	cmdline, err := st.Setting(setting)
+	if err != nil || cmdline == "" {
+		return false, err
+	}
 	owner, repo, _ := strings.Cut(pr.Repo, "/")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
-	cmd.Env = append(os.Environ(), "CRC_URL="+pr.URL, "CRC_OWNER="+owner, "CRC_REPO="+repo, "CRC_NUMBER="+strconv.Itoa(pr.Number),
-		"CRC_DIR="+repos[at].Dir, "CRC_PROMPT="+prompt)
+	cmd.Env = append(append(os.Environ(), "CRC_URL="+pr.URL, "CRC_OWNER="+owner, "CRC_REPO="+repo,
+		"CRC_NUMBER="+strconv.Itoa(pr.Number)), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 		if line == "" {
 			line = err.Error()
 		}
-		return fmt.Errorf("the dispatch command failed: %s", line)
+		return true, fmt.Errorf("the %s failed: %s", strings.ReplaceAll(setting, "_", " "), line)
 	}
-	return nil
+	return true, nil
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {

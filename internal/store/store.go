@@ -23,6 +23,7 @@ type PR struct {
 	Repo                      string
 	Number                    int
 	URL, Title, Author, State string
+	Archived                  bool
 }
 
 type Round struct {
@@ -115,6 +116,7 @@ func Open(path string) (*Store, error) {
 		`ALTER TABLE finding ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''`,
 		`CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 		`CREATE TABLE repo (name TEXT PRIMARY KEY, dir TEXT NOT NULL, skill TEXT NOT NULL DEFAULT '')`,
+		`ALTER TABLE pr ADD COLUMN archived_at TEXT`,
 	}
 	// schema.sql is always the latest shape, so a new database skips the steps after it.
 	if version == 0 {
@@ -125,7 +127,7 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 4`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 5`); err != nil {
 		return nil, err
 	}
 	return &Store{db}, nil
@@ -135,8 +137,12 @@ func Open(path string) (*Store, error) {
 const DispatchCommand = "dispatch_command"
 
 var defaults = map[string]string{
-	DispatchCommand: `rex window new "pr-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"`,
+	DispatchCommand: `rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"`,
+	CleanupCommand:  `rex window close "crc-$CRC_REPO-$CRC_NUMBER"`,
 }
+
+// CleanupCommand is the setting holding the shell command that closes a PR's terminal session.
+const CleanupCommand = "cleanup_command"
 
 // ReviewSkill is the setting naming the review skill used when a repository maps none.
 const ReviewSkill = "review_skill"
@@ -205,7 +211,7 @@ func (s *Store) AddPR(p PR, head, base string) (pr PR, round Round, opened bool,
 	defer tx.Rollback()
 
 	if _, err = tx.Exec(`INSERT INTO pr (repo, number, url, title, author) VALUES (?,?,?,?,?)
-		ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title`,
+		ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title, archived_at = NULL`,
 		p.Repo, p.Number, p.URL, p.Title, p.Author); err != nil {
 		return
 	}
@@ -247,20 +253,37 @@ func (s *Store) Round(id int64) (Round, PR, error) {
 	var r Round
 	var p PR
 	err := s.db.QueryRow(`SELECT r.id, r.pr_id, r.n, r.head_sha, r.base_sha, r.summary, r.verdict_override, r.review_url,
-		p.id, p.repo, p.number, p.url, p.title, p.author, p.state
+		p.id, p.repo, p.number, p.url, p.title, p.author, p.state, p.archived_at IS NOT NULL
 		FROM round r JOIN pr p ON p.id = r.pr_id WHERE r.id = ?`, id).Scan(
 		&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA, &r.Summary, &r.VerdictOverride, &r.ReviewURL,
-		&p.ID, &p.Repo, &p.Number, &p.URL, &p.Title, &p.Author, &p.State)
+		&p.ID, &p.Repo, &p.Number, &p.URL, &p.Title, &p.Author, &p.State, &p.Archived)
 	return r, p, notFound("round", id, err)
 }
 
-func (s *Store) Queue() ([]QueueRow, error) {
+// Queue lists the PRs still in play. Archived lists the ones the user is done with.
+func (s *Store) Queue() ([]QueueRow, error)    { return s.queue(false) }
+func (s *Store) Archived() ([]QueueRow, error) { return s.queue(true) }
+
+func (s *Store) PR(id int64) (PR, error) {
+	var p PR
+	err := s.db.QueryRow(`SELECT id, repo, number, url, title, author, state, archived_at IS NOT NULL FROM pr WHERE id = ?`, id).
+		Scan(&p.ID, &p.Repo, &p.Number, &p.URL, &p.Title, &p.Author, &p.State, &p.Archived)
+	return p, notFound("pr", id, err)
+}
+
+func (s *Store) SetArchived(prID int64, archived bool) error {
+	_, err := s.db.Exec(`UPDATE pr SET archived_at = CASE WHEN ? THEN datetime('now') END WHERE id = ?`, archived, prID)
+	return err
+}
+
+func (s *Store) queue(archived bool) ([]QueueRow, error) {
 	// What needs the user comes first.
 	rows, err := s.db.Query(`SELECT p.id, p.repo, p.number, p.url, p.title, p.author, p.state, r.id, r.n, r.head_sha,
 		(SELECT count(*) FROM finding f WHERE f.round_id = r.id)
 		FROM pr p JOIN round r ON r.pr_id = p.id AND r.n = (SELECT max(n) FROM round WHERE pr_id = p.id)
+		WHERE (p.archived_at IS NOT NULL) = ?
 		ORDER BY CASE p.state WHEN 're-review-needed' THEN 0 WHEN 'deciding' THEN 1 WHEN 'reviewing' THEN 2
-			WHEN 'staged' THEN 3 WHEN 'waiting-on-author' THEN 4 ELSE 5 END, p.id DESC`)
+			WHEN 'staged' THEN 3 WHEN 'waiting-on-author' THEN 4 ELSE 5 END, p.id DESC`, archived)
 	if err != nil {
 		return nil, err
 	}

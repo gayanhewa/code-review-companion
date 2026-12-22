@@ -1,6 +1,7 @@
-{{define "title"}}Queue{{end}}
+{{define "title"}}{{if .Archived}}Archived{{else}}Queue{{end}}{{end}}
 
 {{define "content"}}
+{{if not .Archived}}
 <form hx-post="/pr" hx-target="#add-error" hx-swap="innerHTML" hx-disabled-elt="find button" class="mb-8">
   <label for="url" class="mb-2 block text-sm font-medium text-slate-300">Add a pull request</label>
   <div class="flex gap-2">
@@ -10,10 +11,16 @@
   </div>
   <p id="add-error" role="alert" class="mt-2 text-sm text-rose-300"></p>
 </form>
+{{end}}
 
-<section id="queue" hx-get="/" hx-select="#queue" hx-trigger="every 5s" hx-swap="outerHTML">
-  <h1 class="mb-4 text-xl font-semibold text-white">Queue</h1>
-  {{if .}}
+{{if .Note}}<p role="status" class="mb-4 text-sm text-amber-300">{{.Note}}</p>{{end}}
+
+<section id="queue" hx-get="{{if .Archived}}/?archived{{else}}/{{end}}" hx-select="#queue" hx-trigger="every 5s" hx-swap="outerHTML">
+  <div class="mb-4 flex items-baseline gap-4">
+    <h1 class="text-xl font-semibold text-white">{{if .Archived}}Archived{{else}}Queue{{end}}</h1>
+    <a href="{{if .Archived}}/{{else}}/?archived{{end}}" class="text-sm text-sky-300 hover:underline">{{if .Archived}}Back to the queue{{else}}Archived{{end}}</a>
+  </div>
+  {{if .Rows}}
   <table class="w-full text-left text-sm">
     <thead class="border-b border-slate-800 text-slate-400">
       <tr>
@@ -21,11 +28,12 @@
         <th class="py-2 pr-4 font-medium">Author</th>
         <th class="py-2 pr-4 font-medium">State</th>
         <th class="py-2 pr-4 font-medium">Round</th>
-        <th class="py-2 font-medium">Findings</th>
+        <th class="py-2 pr-4 font-medium">Findings</th>
+        <th class="py-2 font-medium"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
     <tbody>
-      {{range .}}
+      {{range .Rows}}
       <tr class="border-b border-slate-900 hover:bg-slate-900">
         <td class="py-2 pr-4">
           <a href="/round/{{.RoundID}}" class="text-sky-300 hover:underline">{{.PR.Title}}</a>
@@ -34,13 +42,20 @@
         <td class="py-2 pr-4">{{.PR.Author}}</td>
         <td class="py-2 pr-4">{{template "state" .PR.State}}</td>
         <td class="py-2 pr-4">{{.N}}</td>
-        <td class="py-2">{{.Findings}}</td>
+        <td class="py-2 pr-4">{{.Findings}}</td>
+        <td class="py-2 text-right">
+          <button type="button" hx-post="/pr/{{.PR.ID}}/archive" hx-vals='{"archived":"{{not $.Archived}}"}' hx-swap="none"
+            aria-label="{{if $.Archived}}Restore{{else}}Archive{{end}} {{.PR.Repo}}#{{.PR.Number}}"
+            class="rounded bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700">{{if $.Archived}}Restore{{else}}Archive{{end}}</button>
+        </td>
       </tr>
       {{end}}
     </tbody>
   </table>
+  {{else if .Archived}}
+  <p class="text-slate-400">Nothing archived.</p>
   {{else}}
-  <p class="text-slate-400">No PRs tracked. Tell Claude "review this PR &lt;url&gt;", or run <code class="text-slate-200">crc add &lt;url&gt;</code>.</p>
+  <p class="text-slate-400">No PRs tracked. Paste a pull request URL above, or run <code class="text-slate-200">crc add &lt;url&gt;</code>.</p>
   {{end}}
 </section>
 {{end}}

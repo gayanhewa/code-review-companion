@@ -8,6 +8,7 @@ CREATE TABLE pr (
   state      TEXT NOT NULL DEFAULT 'reviewing'
              CHECK (state IN ('reviewing','deciding','staged','waiting-on-author','re-review-needed','done')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  archived_at TEXT,
   UNIQUE (repo, number)
 );
 
