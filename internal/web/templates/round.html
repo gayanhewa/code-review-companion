@@ -42,12 +42,13 @@
       <div class="text-xs uppercase tracking-wide text-slate-400">{{if .Round.VerdictOverride}}Your verdict{{else}}Proposed verdict{{end}}</div>
       <div class="text-lg font-semibold text-white">{{if eq .Verdict "changes"}}Request changes{{else}}Approve{{end}}</div>
       <div class="text-xs text-slate-400">{{.Kept}} kept · {{.Undecided}} undecided
-        {{if .Round.ReviewURL}} · <a href="{{.Round.ReviewURL}}" class="text-sky-300 hover:underline">pending review on GitHub</a>{{end}}</div>
+        {{if .Round.ReviewURL}} · <a href="{{.Round.ReviewURL}}" class="text-sky-300 hover:underline">review on GitHub</a>{{end}}</div>
     </div>
-    <div class="ml-auto flex gap-2">
+    <div class="ml-auto flex items-center gap-2">
       {{template "override" dict "Round" .Round "Value" "approve" "Label" "Approve"}}
       {{template "override" dict "Round" .Round "Value" "changes" "Label" "Request changes"}}
       {{template "override" dict "Round" .Round "Value" "" "Label" "Auto"}}
+      <a href="/round/{{.Round.ID}}/submit" class="ml-3 rounded bg-emerald-700 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-600">Submit to GitHub…</a>
     </div>
   </section>
   {{end}}

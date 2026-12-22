@@ -223,7 +223,9 @@ where to decide. `crc serve` prints the page's address; the round is at
 
 ## 10. Draft comments (when the user has decided)
 
-The user marks each finding keep or drop on the page, then comes back.
+The user marks each finding keep or drop on the page. They can submit the
+review to GitHub from the page themselves, so do this step and the next only
+when they come back and ask you to draft or post.
 
 ```
 crc round export <round>

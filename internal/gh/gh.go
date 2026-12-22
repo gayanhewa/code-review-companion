@@ -1,6 +1,7 @@
 package gh
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,4 +101,46 @@ func Fetch(url string) (PR, error) {
 	}
 	return PR{Repo: m[1], Number: v.Number, URL: v.URL, Title: v.Title, Author: v.Author.Login,
 		HeadSHA: v.HeadRefOid, BaseSHA: v.BaseRefOid}, nil
+}
+
+// Comment is one inline review comment on the new side of the diff.
+type Comment struct {
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	StartLine int    `json:"start_line,omitempty"`
+	Side      string `json:"side"`
+	Body      string `json:"body"`
+}
+
+// SubmitReview publishes a review on the pull request at once: event is APPROVE,
+// REQUEST_CHANGES or COMMENT. It returns the review's URL.
+func SubmitReview(url, commit, event, body string, comments []Comment) (string, error) {
+	m := prURL.FindStringSubmatch(url)
+	if m == nil {
+		return "", fmt.Errorf("%q is not a GitHub pull request URL", url)
+	}
+	req, err := json.Marshal(map[string]any{"commit_id": commit, "event": event, "body": body, "comments": comments})
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command("gh", "api", "--method", "POST", "/repos/"+m[1]+"/pulls/"+m[2]+"/reviews", "--input", "-")
+	cmd.Stdin = bytes.NewReader(req)
+	out, err := cmd.Output()
+	var v struct {
+		HTMLURL string `json:"html_url"`
+		Message string
+		Errors  []any
+	}
+	json.Unmarshal(out, &v)
+	if err != nil {
+		if v.Message == "" {
+			return "", errors.New("GitHub did not accept the review")
+		}
+		why := v.Message
+		for _, e := range v.Errors {
+			why += fmt.Sprintf(": %v", e)
+		}
+		return "", errors.New("GitHub did not accept the review: " + why)
+	}
+	return v.HTMLURL, nil
 }

@@ -34,6 +34,7 @@ var pages = map[string]*template.Template{
 	"queue":    page("queue.html"),
 	"round":    page("round.html"),
 	"settings": page("settings.html"),
+	"submit":   page("submit.html"),
 }
 
 func page(name string) *template.Template {
@@ -157,6 +158,13 @@ func Handler(st *store.Store) http.Handler {
 		}
 		renderRound(w, st, id, "")
 	})
+
+	mux.HandleFunc("GET /round/{id}/submit", func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := pathID(w, r); ok {
+			renderSubmit(w, r, st, id, "")
+		}
+	})
+	mux.HandleFunc("POST /round/{id}/submit", func(w http.ResponseWriter, r *http.Request) { submit(w, r, st) })
 
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { renderSettings(w, st, "", "") })
 

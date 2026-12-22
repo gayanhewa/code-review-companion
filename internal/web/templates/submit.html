@@ -1,0 +1,44 @@
+{{define "title"}}Submit review · {{.PR.Repo}}#{{.PR.Number}}{{end}}
+
+{{define "content"}}
+<form id="submit" hx-post="/round/{{.Round.ID}}/submit" hx-target="#submit" hx-select="#submit" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <a href="/round/{{.Round.ID}}" class="text-sm text-sky-300 hover:underline">Back to the findings</a>
+  <h1 class="mb-1 mt-2 text-xl font-semibold text-white">Submit review to GitHub</h1>
+  <p class="mb-6 text-sm text-slate-400">
+    <span class="font-mono">{{.PR.Repo}}#{{.PR.Number}}</span> · {{.PR.Title}} · at <code class="text-slate-300">{{printf "%.7s" .Round.HeadSHA}}</code>
+  </p>
+
+  {{if .Problem}}<p role="alert" class="mb-6 rounded border border-rose-800 bg-rose-950 px-4 py-3 text-sm text-rose-200">{{.Problem}}</p>{{end}}
+  {{if .Undecided}}<p class="mb-6 rounded border border-amber-800 bg-amber-950 px-4 py-3 text-sm text-amber-200">
+    {{.Undecided}} finding{{if gt .Undecided 1}}s are{{else}} is{{end}} still undecided and won't be posted. Only kept findings go to GitHub.</p>{{end}}
+
+  <fieldset class="mb-6">
+    <legend class="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">Verdict</legend>
+    <div class="flex gap-4 text-sm text-slate-200">
+      <label class="flex items-center gap-2"><input type="radio" name="verdict" value="changes" {{if eq .Verdict "changes"}}checked{{end}}> Request changes</label>
+      <label class="flex items-center gap-2"><input type="radio" name="verdict" value="approve" {{if eq .Verdict "approve"}}checked{{end}}> Approve</label>
+      <label class="flex items-center gap-2"><input type="radio" name="verdict" value="comment" {{if eq .Verdict "comment"}}checked{{end}}> Comment only</label>
+    </div>
+  </fieldset>
+
+  <label for="body" class="mb-2 block text-sm font-semibold uppercase tracking-wide text-slate-400">Review body</label>
+  <textarea id="body" name="body" rows="5" spellcheck="true"
+    class="mb-6 w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none">{{.Body}}</textarea>
+
+  <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">Inline comments ({{len .Inline}})</h2>
+  {{range .Inline}}
+  <div class="mb-4 overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
+    <label for="comment-{{.ID}}" class="block border-b border-slate-800 px-4 py-2 font-mono text-xs text-sky-300">{{.File}}:{{.LineStart}}{{if gt .LineEnd .LineStart}}-{{.LineEnd}}{{end}}</label>
+    <textarea id="comment-{{.ID}}" name="comment-{{.ID}}" rows="5" spellcheck="true"
+      class="block w-full bg-slate-900 px-4 py-3 text-sm text-white focus:outline-none">{{.Body}}</textarea>
+  </div>
+  {{else}}
+  <p class="mb-4 text-sm text-slate-500">No kept findings with a line. Clear a comment's text to leave it out.</p>
+  {{end}}
+
+  <div class="mt-6 flex items-center gap-4">
+    <button class="rounded bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-600 disabled:opacity-50">Submit to GitHub</button>
+    <span class="text-sm text-slate-400">This publishes the review. The author sees it at once.</span>
+  </div>
+</form>
+{{end}}

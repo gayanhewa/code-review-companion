@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -459,5 +460,86 @@ func TestA_tilde_in_review_text_is_not_a_strikethrough(t *testing.T) {
 
 	if strings.Contains(got, "<del>") {
 		t.Errorf("struck out:\n%s", got)
+	}
+}
+
+type sentReview struct {
+	url, commit, event, body string
+	comments                 []gh.Comment
+}
+
+func onSubmit(t *testing.T, fail error) *sentReview {
+	t.Helper()
+	sent := &sentReview{}
+	submitReview = func(url, commit, event, body string, comments []gh.Comment) (string, error) {
+		*sent = sentReview{url, commit, event, body, comments}
+		return "https://github.com/acme/app/pull/7#pullrequestreview-1", fail
+	}
+	t.Cleanup(func() { submitReview = gh.SubmitReview })
+	return sent
+}
+
+func TestThe_submit_page_drafts_a_comment_for_each_kept_finding(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.Decide(1, "keep")
+
+	_, body := get(t, st, "/round/1/submit")
+
+	for _, s := range []string{"limit.go:42", "**issue (blocking):** Limiter is shared across tenants", `value="changes" checked`} {
+		if !strings.Contains(body, s) {
+			t.Errorf("submit page missing %q:\n%s", s, body)
+		}
+	}
+}
+
+func TestSubmitting_request_changes_sends_the_kept_comments_and_waits_on_the_author(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.Decide(1, "keep")
+	sent := onSubmit(t, nil)
+
+	post(t, st, "/round/1/submit", "verdict=changes&body=&comment-1=Key+the+limiter+by+tenant", true)
+
+	if sent.event != "REQUEST_CHANGES" || sent.commit != "aaa111" || len(sent.comments) != 1 ||
+		sent.comments[0] != (gh.Comment{Path: "limit.go", Line: 42, Side: "RIGHT", Body: "Key the limiter by tenant"}) {
+		t.Errorf("sent %+v", sent)
+	}
+	round, pr, _ := st.Round(1)
+	if pr.State != "waiting-on-author" || round.ReviewURL == "" {
+		t.Errorf("state %q, review url %q", pr.State, round.ReviewURL)
+	}
+}
+
+func TestA_finding_that_was_not_kept_is_never_sent(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	sent := onSubmit(t, nil)
+
+	post(t, st, "/round/1/submit", "verdict=approve&body=Looks+good&comment-1=sneaked+in", true)
+
+	if sent.event != "APPROVE" || len(sent.comments) != 0 {
+		t.Errorf("sent %+v", sent)
+	}
+}
+
+func TestA_review_github_rejects_keeps_the_typed_text_and_says_why(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.Decide(1, "keep")
+	onSubmit(t, errors.New("GitHub did not accept the review: line must be part of the diff"))
+
+	_, body := post(t, st, "/round/1/submit", "verdict=changes&body=&comment-1=My+edited+words", true)
+
+	_, pr, _ := st.Round(1)
+	if !strings.Contains(body, "line must be part of the diff") || !strings.Contains(body, "My edited words") || pr.State == "waiting-on-author" {
+		t.Errorf("state %q, page:\n%s", pr.State, body)
+	}
+}
+
+func TestRequest_changes_with_nothing_to_say_is_not_sent(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	sent := onSubmit(t, nil)
+
+	_, body := post(t, st, "/round/1/submit", "verdict=changes&body=", true)
+
+	if sent.event != "" || !strings.Contains(body, "GitHub needs a comment or a review body") {
+		t.Errorf("sent %+v", sent)
 	}
 }
