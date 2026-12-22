@@ -78,6 +78,69 @@ func TestThe_queue_lists_tracked_prs_with_their_finding_count(t *testing.T) {
 	}
 }
 
+func post(t *testing.T, st *store.Store, path, body string, htmx bool) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	Handler(st).ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+func TestAn_undecided_blocker_proposes_request_changes(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, body := get(t, st, "/round/1")
+
+	if !strings.Contains(body, "Proposed verdict") || !strings.Contains(body, ">Request changes</div>") {
+		t.Errorf("verdict banner does not propose request changes:\n%s", body)
+	}
+}
+
+func TestDropping_the_only_blocker_turns_the_verdict_to_approve(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	code, body := post(t, st, "/finding/1/decision", "decision=drop", true)
+
+	if code != http.StatusOK || !strings.Contains(body, ">Approve</div>") {
+		t.Errorf("status %d, verdict not approve:\n%s", code, body)
+	}
+}
+
+func TestOverriding_the_verdict_wins_over_the_findings(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, body := post(t, st, "/round/1/verdict", "verdict=approve", true)
+
+	if !strings.Contains(body, "Your verdict") || !strings.Contains(body, ">Approve</div>") {
+		t.Errorf("override not shown:\n%s", body)
+	}
+}
+
+func TestA_decision_posted_from_outside_the_page_is_refused(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	code, _ := post(t, st, "/finding/1/decision", "decision=drop", false)
+
+	f, _ := st.Finding(1)
+	if code != http.StatusForbidden || f.Decision != "undecided" {
+		t.Errorf("status %d, decision %q", code, f.Decision)
+	}
+}
+
+func TestA_decision_that_is_not_keep_or_drop_is_rejected(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	code, _ := post(t, st, "/finding/1/decision", "decision=maybe", true)
+
+	if code != http.StatusBadRequest {
+		t.Errorf("status %d, want 400", code)
+	}
+}
+
 func TestA_round_that_does_not_exist_is_a_404(t *testing.T) {
 	st, _ := reviewInProgress(t)
 

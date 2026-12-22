@@ -26,9 +26,41 @@ type PR struct {
 }
 
 type Round struct {
-	ID, PRID                  int64
-	N                         int
-	HeadSHA, BaseSHA, Summary string
+	ID, PRID                   int64
+	N                          int
+	HeadSHA, BaseSHA, Summary  string
+	VerdictOverride, ReviewURL string
+}
+
+// Counts reports how many findings are kept and how many still await a decision.
+// A refuted finding left undecided counts as neither: it is dropped unless the user keeps it.
+func Counts(fs []Finding) (kept, undecided int) {
+	for _, f := range fs {
+		switch f.Decision {
+		case "keep":
+			kept++
+		case "undecided":
+			if f.Ruling != "refuted" {
+				undecided++
+			}
+		}
+	}
+	return
+}
+
+// Verdict is the override when set. Otherwise a blocker or should-fix that is kept,
+// or undecided and not refuted, means request changes.
+func Verdict(fs []Finding, override string) string {
+	if override != "" {
+		return override
+	}
+	for _, f := range fs {
+		stands := f.Decision == "keep" || (f.Decision == "undecided" && f.Ruling != "refuted")
+		if stands && (f.Severity == "blocker" || f.Severity == "should-fix") {
+			return "changes"
+		}
+	}
+	return "approve"
 }
 
 type Run struct {
@@ -135,10 +167,10 @@ func (s *Store) AddPR(p PR, head, base string) (pr PR, round Round, opened bool,
 func (s *Store) Round(id int64) (Round, PR, error) {
 	var r Round
 	var p PR
-	err := s.db.QueryRow(`SELECT r.id, r.pr_id, r.n, r.head_sha, r.base_sha, r.summary,
+	err := s.db.QueryRow(`SELECT r.id, r.pr_id, r.n, r.head_sha, r.base_sha, r.summary, r.verdict_override, r.review_url,
 		p.id, p.repo, p.number, p.url, p.title, p.author, p.state
 		FROM round r JOIN pr p ON p.id = r.pr_id WHERE r.id = ?`, id).Scan(
-		&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA, &r.Summary,
+		&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA, &r.Summary, &r.VerdictOverride, &r.ReviewURL,
 		&p.ID, &p.Repo, &p.Number, &p.URL, &p.Title, &p.Author, &p.State)
 	return r, p, notFound("round", id, err)
 }
@@ -264,8 +296,15 @@ func (s *Store) JudgeFinding(id int64, ruling, reason, by string) (Finding, erro
 	return s.Finding(id)
 }
 
-func (s *Store) SetSummary(roundID int64, summary string) error {
-	res, err := s.db.Exec(`UPDATE round SET summary = ? WHERE id = ?`, summary, roundID)
+func (s *Store) Decide(id int64, decision string) (Finding, error) {
+	if _, err := s.db.Exec(`UPDATE finding SET decision = ? WHERE id = ?`, decision, id); err != nil {
+		return Finding{}, err
+	}
+	return s.Finding(id)
+}
+
+func (s *Store) setRound(roundID int64, column, value string) error {
+	res, err := s.db.Exec(`UPDATE round SET `+column+` = ? WHERE id = ?`, value, roundID)
 	if err != nil {
 		return err
 	}
@@ -273,6 +312,23 @@ func (s *Store) SetSummary(roundID int64, summary string) error {
 		return notFound("round", roundID, sql.ErrNoRows)
 	}
 	return nil
+}
+
+func (s *Store) SetSummary(roundID int64, summary string) error {
+	return s.setRound(roundID, "summary", summary)
+}
+
+func (s *Store) OverrideVerdict(roundID int64, verdict string) error {
+	return s.setRound(roundID, "verdict_override", verdict)
+}
+
+// MarkStaged records the pending GitHub review and moves the PR to staged.
+func (s *Store) MarkStaged(roundID int64, reviewURL string) error {
+	if err := s.setRound(roundID, "review_url", reviewURL); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE pr SET state = 'staged' WHERE id = (SELECT pr_id FROM round WHERE id = ?)`, roundID)
+	return err
 }
 
 func (s *Store) Findings(roundID int64) ([]Finding, error) {

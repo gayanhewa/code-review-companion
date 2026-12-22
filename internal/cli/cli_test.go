@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"crc/internal/gh"
+	"crc/internal/store"
 )
 
 func setup(t *testing.T) func(args ...string) (string, int) {
@@ -146,6 +147,33 @@ func TestA_round_summary_is_stored_from_a_file(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit %d, want 0", code)
 	}
+}
+
+func TestAn_export_holds_only_the_kept_findings_and_counts_the_undecided(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	crc("finding", "add", "1", "--severity", "nit", "--claim", "Typo in the log line", "--evidence", "limit.go:9")
+	st, err := store.Open(store.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Decide(1, "keep")
+	st.Close()
+
+	out, _ := crc("round", "export", "1")
+
+	want(t, out, "verdict: changes", "kept: 1", "undecided: 1", "findings[1]{", "Limiter is shared across tenants", "1 findings are undecided")
+	if strings.Contains(out, "Typo in the log line") {
+		t.Errorf("export holds an undecided finding:\n%s", out)
+	}
+}
+
+func TestStaging_the_review_moves_the_pr_to_staged(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+
+	crc("round", "staged", "1", "--review-url", "https://github.com/acme/app/pull/7#pullrequestreview-1")
+
+	out, _ := crc("round", "view", "1")
+	want(t, out, "state: staged")
 }
 
 func TestStarting_a_run_that_is_already_running_returns_it(t *testing.T) {

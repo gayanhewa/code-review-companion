@@ -43,6 +43,69 @@ var commands = map[string]func(*app, []string) error{
 	"serve":         serve,
 	"finding judge": findingJudge,
 	"round summary": roundSummary,
+	"round export":  roundExport,
+	"round staged":  roundStaged,
+}
+
+func roundExport(a *app, args []string) error {
+	fs := flags("round export <round>")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	roundID, err := id(fs, pos[0])
+	if err != nil {
+		return err
+	}
+	r, p, err := a.st.Round(roundID)
+	if err != nil {
+		return err
+	}
+	all, err := a.st.Findings(roundID)
+	if err != nil {
+		return err
+	}
+	kept, undecided := store.Counts(all)
+	obj(a.out, "round", "id", r.ID, "repo", p.Repo, "number", p.Number, "head_sha", r.HeadSHA,
+		"verdict", store.Verdict(all, r.VerdictOverride), "kept", kept, "undecided", undecided)
+	if kept == 0 {
+		fmt.Fprintf(a.out, "findings: 0 kept findings in round %d\n", roundID)
+	} else {
+		var rows [][]any
+		for _, f := range all {
+			if f.Decision == "keep" {
+				rows = append(rows, []any{f.ID, f.Severity, f.File, f.LineStart, f.LineEnd, f.Claim, f.Evidence, f.Suggestion})
+			}
+		}
+		table(a.out, "findings", []string{"id", "severity", "file", "line_start", "line_end", "claim", "evidence", "suggestion"}, rows)
+	}
+	if undecided > 0 {
+		help(a.out, fmt.Sprintf("%d findings are undecided and not exported. The user decides them on the round page", undecided))
+	} else {
+		help(a.out, fmt.Sprintf("Run `crc round staged %d --review-url <url>` once the pending review is staged", roundID))
+	}
+	return nil
+}
+
+func roundStaged(a *app, args []string) error {
+	fs := flags("round staged <round> --review-url <url>")
+	url := fs.String("review-url", "", "URL of the pending GitHub review (required)")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	roundID, err := id(fs, pos[0])
+	if err != nil {
+		return err
+	}
+	if *url == "" {
+		return fail{2, "--review-url is required", usageText(fs)}
+	}
+	if err := a.st.MarkStaged(roundID, *url); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "round: %d staged, PR is waiting for the user to submit the review\n", roundID)
+	return nil
 }
 
 func findingJudge(a *app, args []string) error {

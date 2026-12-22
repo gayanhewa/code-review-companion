@@ -1,7 +1,8 @@
 {{define "title"}}{{.PR.Repo}}#{{.PR.Number}}{{end}}
 
 {{define "content"}}
-<article id="round" {{if .Live}}hx-get="/round/{{.Round.ID}}" hx-select="#round" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+<article id="round" hx-target="#round" hx-select="#round" hx-swap="outerHTML"
+  {{if .Live}}hx-get="/round/{{.Round.ID}}" hx-trigger="every 2s"{{end}}>
   <div class="mb-1 flex items-center gap-3">
     <h1 class="text-xl font-semibold text-white">{{.PR.Title}}</h1>
     {{template "state" .PR.State}}
@@ -11,6 +12,23 @@
     by {{.PR.Author}} · round {{.Round.N}} · head <code>{{printf "%.7s" .Round.HeadSHA}}</code>
     {{range .Runs}} · {{.Kind}}{{if .Model}} ({{.Model}}){{end}}: {{.Status}}{{end}}
   </p>
+
+  {{if .Total}}
+  <section aria-label="Verdict" class="mb-8 flex items-center gap-4 rounded border p-4
+    {{if eq .Verdict "changes"}}border-rose-800 bg-rose-950{{else}}border-emerald-800 bg-emerald-950{{end}}">
+    <div>
+      <div class="text-xs uppercase tracking-wide text-slate-400">{{if .Round.VerdictOverride}}Your verdict{{else}}Proposed verdict{{end}}</div>
+      <div class="text-lg font-semibold text-white">{{if eq .Verdict "changes"}}Request changes{{else}}Approve{{end}}</div>
+      <div class="text-xs text-slate-400">{{.Kept}} kept · {{.Undecided}} undecided
+        {{if .Round.ReviewURL}} · <a href="{{.Round.ReviewURL}}" class="text-sky-300 hover:underline">pending review on GitHub</a>{{end}}</div>
+    </div>
+    <div class="ml-auto flex gap-2">
+      {{template "override" dict "Round" .Round "Value" "approve" "Label" "Approve"}}
+      {{template "override" dict "Round" .Round "Value" "changes" "Label" "Request changes"}}
+      {{template "override" dict "Round" .Round "Value" "" "Label" "Auto"}}
+    </div>
+  </section>
+  {{end}}
 
   {{if .Round.Summary}}
   <section class="mb-8">
@@ -25,7 +43,7 @@
     {{if eq .Ruling "refuted"}}
     <details class="mb-8">
       <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide text-slate-400">Refuted ({{len .Findings}})</summary>
-      <div class="mt-3 space-y-3 opacity-70">{{range .Findings}}{{template "finding" .}}{{end}}</div>
+      <div class="mt-3 space-y-3">{{range .Findings}}{{template "finding" .}}{{end}}</div>
     </details>
     {{else}}
     <section class="mb-8">
@@ -37,14 +55,33 @@
 </article>
 {{end}}
 
+{{define "override"}}
+<button type="button" hx-post="/round/{{.Round.ID}}/verdict" hx-vals='{"verdict":"{{.Value}}"}'
+  aria-pressed="{{eq .Round.VerdictOverride .Value}}"
+  class="rounded px-3 py-1 text-xs font-medium
+  {{if eq .Round.VerdictOverride .Value}}bg-slate-200 text-slate-900{{else}}bg-slate-800 text-slate-300 hover:bg-slate-700{{end}}">{{.Label}}</button>
+{{end}}
+
+{{define "decide"}}
+<button type="button" hx-post="/finding/{{.Finding.ID}}/decision"
+  hx-vals='{"decision":"{{if eq .Finding.Decision .Value}}undecided{{else}}{{.Value}}{{end}}"}'
+  aria-pressed="{{eq .Finding.Decision .Value}}"
+  class="rounded px-3 py-1 text-xs font-medium
+  {{if eq .Finding.Decision .Value}}bg-slate-200 text-slate-900{{else}}bg-slate-800 text-slate-300 hover:bg-slate-700{{end}}">{{.Label}}</button>
+{{end}}
+
 {{define "finding"}}
-<div class="rounded border border-slate-800 bg-slate-900 p-4 text-sm">
+<div class="rounded border border-slate-800 bg-slate-900 p-4 text-sm {{if eq .Decision "drop"}}opacity-50{{end}}">
   <div class="mb-2 flex items-center gap-3">
     <span class="rounded px-2 py-0.5 text-xs font-medium
       {{if eq .Severity "blocker"}}bg-rose-900 text-rose-200
       {{else if eq .Severity "should-fix"}}bg-amber-900 text-amber-200
       {{else}}bg-slate-800 text-slate-300{{end}}">{{.Severity}}</span>
     {{if .File}}<code class="text-xs text-slate-400">{{.File}}{{if .LineStart}}:{{.LineStart}}{{if gt .LineEnd .LineStart}}-{{.LineEnd}}{{end}}{{end}}</code>{{end}}
+    <div class="ml-auto flex gap-2">
+      {{template "decide" dict "Finding" . "Value" "keep" "Label" "Keep"}}
+      {{template "decide" dict "Finding" . "Value" "drop" "Label" "Drop"}}
+    </div>
   </div>
   <p class="mb-2 font-medium text-white">{{.Claim}}</p>
   {{if .Snippet}}<pre class="mb-2 overflow-x-auto rounded bg-slate-950 p-3 text-xs">{{.Snippet}}</pre>{{end}}

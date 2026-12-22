@@ -6,6 +6,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"crc/internal/store"
@@ -20,7 +21,16 @@ var pages = map[string]*template.Template{
 }
 
 func page(name string) *template.Template {
-	return template.Must(template.ParseFS(files, "templates/layout.html", "templates/"+name))
+	return template.Must(template.New("").Funcs(template.FuncMap{"dict": dict}).
+		ParseFS(files, "templates/layout.html", "templates/"+name))
+}
+
+func dict(kv ...any) map[string]any {
+	m := map[string]any{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i].(string)] = kv[i+1]
+	}
+	return m
 }
 
 type group struct {
@@ -42,40 +52,90 @@ func Handler(st *store.Store) http.Handler {
 	})
 
 	mux.HandleFunc("GET /round/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			http.NotFound(w, r)
+		if id, ok := pathID(w, r); ok {
+			renderRound(w, st, id)
+		}
+	})
+
+	mux.HandleFunc("POST /finding/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := mutation(w, r, "decision", "keep", "drop", "undecided")
+		if !ok {
 			return
 		}
-		round, pr, err := st.Round(id)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		runs, err := st.Runs(id)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		findings, err := st.Findings(id)
+		f, err := st.Decide(id, r.FormValue("decision"))
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		groups := []group{{Ruling: "confirmed"}, {Ruling: "uncertain"}, {Ruling: "pending"}, {Ruling: "refuted"}}
-		for _, f := range findings {
-			for i := range groups {
-				if groups[i].Ruling == f.Ruling {
-					groups[i].Findings = append(groups[i].Findings, f)
-				}
-			}
+		renderRound(w, st, f.RoundID)
+	})
+
+	mux.HandleFunc("POST /round/{id}/verdict", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := mutation(w, r, "verdict", "", "approve", "changes")
+		if !ok {
+			return
 		}
-		render(w, "round", map[string]any{
-			"PR": pr, "Round": round, "Runs": runs, "Groups": groups,
-			"Total": len(findings), "Live": pr.State == "reviewing",
-		})
+		if err := st.OverrideVerdict(id, r.FormValue("verdict")); err != nil {
+			fail(w, err)
+			return
+		}
+		renderRound(w, st, id)
 	})
 	return mux
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+	}
+	return id, err == nil
+}
+
+// mutation admits a write only from the page's own htmx. A form on another site
+// cannot set the HX-Request header without a CORS preflight, which this server never answers.
+func mutation(w http.ResponseWriter, r *http.Request, field string, allowed ...string) (int64, bool) {
+	if r.Header.Get("HX-Request") == "" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return 0, false
+	}
+	if !slices.Contains(allowed, r.FormValue(field)) {
+		http.Error(w, "bad "+field, http.StatusBadRequest)
+		return 0, false
+	}
+	return pathID(w, r)
+}
+
+func renderRound(w http.ResponseWriter, st *store.Store, id int64) {
+	round, pr, err := st.Round(id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	runs, err := st.Runs(id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	findings, err := st.Findings(id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	groups := []group{{Ruling: "confirmed"}, {Ruling: "uncertain"}, {Ruling: "pending"}, {Ruling: "refuted"}}
+	for _, f := range findings {
+		for i := range groups {
+			if groups[i].Ruling == f.Ruling {
+				groups[i].Findings = append(groups[i].Findings, f)
+			}
+		}
+	}
+	kept, undecided := store.Counts(findings)
+	render(w, "round", map[string]any{
+		"PR": pr, "Round": round, "Runs": runs, "Groups": groups,
+		"Total": len(findings), "Live": pr.State == "reviewing",
+		"Verdict": store.Verdict(findings, round.VerdictOverride), "Kept": kept, "Undecided": undecided,
+	})
 }
 
 func fail(w http.ResponseWriter, err error) {
