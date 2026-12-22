@@ -99,7 +99,7 @@ func Handler(st *store.Store) http.Handler {
 				p.HeadSHA, p.BaseSHA)
 		}
 		if err == nil {
-			if err = dispatch(st, pr); err != nil {
+			if _, err = dispatch(st, pr, round.ID); err != nil {
 				err = fmt.Errorf("the PR is tracked, but %w", err)
 			}
 		}
@@ -128,8 +128,10 @@ func Handler(st *store.Store) http.Handler {
 			return
 		}
 		notice := "Review dispatched to a terminal session."
-		if err := dispatch(st, pr); err != nil {
+		if open, err := dispatch(st, pr, id); err != nil {
 			notice = "Not dispatched: " + err.Error()
+		} else if open {
+			notice = "A session for this PR is already open. Nothing new was started."
 		}
 		renderRound(w, st, id, notice)
 	})
@@ -178,6 +180,9 @@ func Handler(st *store.Store) http.Handler {
 			return
 		}
 		err := st.SetSetting(store.DispatchCommand, strings.TrimSpace(r.FormValue("dispatch_command")))
+		if err == nil {
+			err = st.SetSetting(store.SessionCommand, strings.TrimSpace(r.FormValue("session_command")))
+		}
 		if err == nil {
 			err = st.SetSetting(store.CleanupCommand, strings.TrimSpace(r.FormValue("cleanup_command")))
 		}
@@ -244,6 +249,11 @@ func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem stri
 		fail(w, err)
 		return
 	}
+	session, err := st.Setting(store.SessionCommand)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	cleanup, err := st.Setting(store.CleanupCommand)
 	if err != nil {
 		fail(w, err)
@@ -264,7 +274,7 @@ func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem stri
 		views[i] = repoView{r, skillsIn(r.Dir)}
 	}
 	render(w, "settings", map[string]any{
-		"DispatchCommand": cmd, "CleanupCommand": cleanup, "ReviewSkill": fallback, "Global": globalSkills(), "Repos": views,
+		"DispatchCommand": cmd, "CleanupCommand": cleanup, "SessionCommand": session, "ReviewSkill": fallback, "Global": globalSkills(), "Repos": views,
 		"Notice": notice, "Problem": problem,
 	})
 }
@@ -288,24 +298,36 @@ func reviewPrompt(st *store.Store, pr store.PR, repo store.Repo) (string, error)
 }
 
 // dispatch starts a review of pr in a terminal session, in the repository's folder.
-func dispatch(st *store.Store, pr store.PR) error {
+// It reports true, and starts nothing, when the PR's session is already open.
+func dispatch(st *store.Store, pr store.PR, roundID int64) (bool, error) {
+	open, err := launch(st, pr)
+	if err == nil {
+		err = st.MarkDispatched(roundID)
+	}
+	return open, err
+}
+
+func launch(st *store.Store, pr store.PR) (bool, error) {
+	if ran, err := hook(st, store.SessionCommand, pr); ran && err == nil {
+		return true, nil
+	}
 	repos, err := st.Repos()
 	if err != nil {
-		return err
+		return false, err
 	}
 	at := slices.IndexFunc(repos, func(r store.Repo) bool { return r.Name == pr.Repo })
 	if at < 0 {
-		return fmt.Errorf("%s has no folder set. Add the repository in Settings", pr.Repo)
+		return false, fmt.Errorf("%s has no folder set. Add the repository in Settings", pr.Repo)
 	}
 	prompt, err := reviewPrompt(st, pr, repos[at])
 	if err != nil {
-		return err
+		return false, err
 	}
 	ran, err := hook(st, store.DispatchCommand, pr, "CRC_DIR="+repos[at].Dir, "CRC_PROMPT="+prompt)
 	if err == nil && !ran {
 		err = errors.New("no dispatch command is set. Add one in Settings")
 	}
-	return err
+	return false, err
 }
 
 // hook runs one of the user's shell commands for pr, and reports false when none is set.

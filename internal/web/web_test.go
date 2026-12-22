@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ func reviewInProgress(t *testing.T) (*store.Store, store.Run) {
 	t.Cleanup(func() { st.Close() })
 	st.SetSetting(store.DispatchCommand, "true")
 	st.SetSetting(store.CleanupCommand, "")
+	st.SetSetting(store.SessionCommand, "")
 	st.SaveRepo(store.Repo{Name: "acme/app", Dir: t.TempDir()})
 	_, round, _, err := st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
 		Title: "Add rate limit", Author: "sam"}, "aaa111", "base00")
@@ -219,7 +221,7 @@ func TestA_pr_url_cannot_inject_into_the_dispatch_command(t *testing.T) {
 func TestA_saved_dispatch_command_is_shown_back(t *testing.T) {
 	st, _ := reviewInProgress(t)
 
-	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&cleanup_command=&review_skill=", true)
+	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&session_command=&cleanup_command=&review_skill=", true)
 
 	if !strings.Contains(body, "tmux new-window claude") || !strings.Contains(body, "Saved.") {
 		t.Errorf("settings page does not show the saved command:\n%s", body)
@@ -541,5 +543,50 @@ func TestRequest_changes_with_nothing_to_say_is_not_sent(t *testing.T) {
 
 	if sent.event != "" || !strings.Contains(body, "GitHub needs a comment or a review body") {
 		t.Errorf("sent %+v", sent)
+	}
+}
+
+func TestAsking_for_a_review_twice_starts_one_session(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	dir := t.TempDir()
+	st.SetSetting(store.DispatchCommand, "echo started >> "+dir+"/log; touch "+dir+"/open")
+	st.SetSetting(store.SessionCommand, "test -e "+dir+"/open")
+
+	post(t, st, "/round/1/dispatch", "", true)
+	_, body := post(t, st, "/round/1/dispatch", "", true)
+
+	if log, _ := os.ReadFile(dir + "/log"); string(log) != "started\n" {
+		t.Errorf("sessions started: %q", log)
+	}
+	if !strings.Contains(body, "A session for this PR is already open") {
+		t.Errorf("page does not say a session is open:\n%s", body)
+	}
+}
+
+func TestA_requested_review_whose_session_died_can_be_started_again(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	dir := t.TempDir()
+	st.SetSetting(store.DispatchCommand, "echo started >> "+dir+"/log")
+	st.SetSetting(store.SessionCommand, "false")
+
+	post(t, st, "/round/1/dispatch", "", true)
+	post(t, st, "/round/1/dispatch", "", true)
+
+	if log, _ := os.ReadFile(dir + "/log"); string(log) != "started\nstarted\n" {
+		t.Errorf("sessions started: %q", log)
+	}
+}
+
+func TestThe_start_button_reads_review_requested_once_a_session_was_started(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	_, round, _, _ := st.AddPR(store.PR{Repo: "acme/app", Number: 8, URL: "https://github.com/acme/app/pull/8", Title: "Add quota", Author: "sam"}, "ccc333", "base00")
+	path := "/round/" + strconv.FormatInt(round.ID, 10)
+
+	_, before := get(t, st, path)
+	_, after := post(t, st, path+"/dispatch", "", true)
+
+	if !strings.Contains(before, ">Start review</button>") || !strings.Contains(after, ">Review requested</button>") {
+		t.Errorf("before has Start review: %v, after has Review requested: %v",
+			strings.Contains(before, ">Start review</button>"), strings.Contains(after, ">Review requested</button>"))
 	}
 }

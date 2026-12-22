@@ -21,6 +21,7 @@ CREATE TABLE round (
   summary          TEXT NOT NULL DEFAULT '',
   verdict_override TEXT NOT NULL DEFAULT '' CHECK (verdict_override IN ('','approve','changes')),
   review_url       TEXT NOT NULL DEFAULT '',
+  dispatched_at    TEXT,
   created_at       TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (pr_id, n)
 );

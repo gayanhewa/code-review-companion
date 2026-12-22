@@ -31,6 +31,8 @@ type Round struct {
 	N                          int
 	HeadSHA, BaseSHA, Summary  string
 	VerdictOverride, ReviewURL string
+	// Dispatched: a review session was started for this round.
+	Dispatched bool
 }
 
 // Counts reports how many findings are kept and how many still await a decision.
@@ -117,6 +119,7 @@ func Open(path string) (*Store, error) {
 		`CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 		`CREATE TABLE repo (name TEXT PRIMARY KEY, dir TEXT NOT NULL, skill TEXT NOT NULL DEFAULT '')`,
 		`ALTER TABLE pr ADD COLUMN archived_at TEXT`,
+		`ALTER TABLE round ADD COLUMN dispatched_at TEXT`,
 	}
 	// schema.sql is always the latest shape, so a new database skips the steps after it.
 	if version == 0 {
@@ -127,7 +130,7 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 5`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 6`); err != nil {
 		return nil, err
 	}
 	return &Store{db}, nil
@@ -138,8 +141,17 @@ const DispatchCommand = "dispatch_command"
 
 var defaults = map[string]string{
 	DispatchCommand: `rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"`,
+	SessionCommand:  `rex window ls | grep -qF "crc-$CRC_REPO-$CRC_NUMBER"`,
 	// A PR whose tab is already gone has nothing to clean up, so only close a tab that is listed.
 	CleanupCommand: `! rex window ls | grep -qF "crc-$CRC_REPO-$CRC_NUMBER" || rex window close "crc-$CRC_REPO-$CRC_NUMBER"`,
+}
+
+// SessionCommand is the setting holding the shell command that exits 0 when a PR's terminal session is open.
+const SessionCommand = "session_command"
+
+func (s *Store) MarkDispatched(roundID int64) error {
+	_, err := s.db.Exec(`UPDATE round SET dispatched_at = datetime('now') WHERE id = ?`, roundID)
+	return err
 }
 
 // CleanupCommand is the setting holding the shell command that closes a PR's terminal session.
@@ -253,10 +265,10 @@ func (s *Store) AddPR(p PR, head, base string) (pr PR, round Round, opened bool,
 func (s *Store) Round(id int64) (Round, PR, error) {
 	var r Round
 	var p PR
-	err := s.db.QueryRow(`SELECT r.id, r.pr_id, r.n, r.head_sha, r.base_sha, r.summary, r.verdict_override, r.review_url,
+	err := s.db.QueryRow(`SELECT r.id, r.pr_id, r.n, r.head_sha, r.base_sha, r.summary, r.verdict_override, r.review_url, r.dispatched_at IS NOT NULL,
 		p.id, p.repo, p.number, p.url, p.title, p.author, p.state, p.archived_at IS NOT NULL
 		FROM round r JOIN pr p ON p.id = r.pr_id WHERE r.id = ?`, id).Scan(
-		&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA, &r.Summary, &r.VerdictOverride, &r.ReviewURL,
+		&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA, &r.Summary, &r.VerdictOverride, &r.ReviewURL, &r.Dispatched,
 		&p.ID, &p.Repo, &p.Number, &p.URL, &p.Title, &p.Author, &p.State, &p.Archived)
 	return r, p, notFound("round", id, err)
 }

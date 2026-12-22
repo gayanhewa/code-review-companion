@@ -69,6 +69,15 @@
     <textarea id="dispatch_command" name="dispatch_command" rows="3" spellcheck="false" aria-describedby="dispatch-help"
       class="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none">{{.DispatchCommand}}</textarea>
 
+    <h2 class="mb-1 mt-8 text-sm font-semibold uppercase tracking-wide text-slate-400">Session check command</h2>
+    <p id="session-help" class="mb-2 text-sm text-slate-400">
+      Runs before a dispatch. It should exit 0 when the PR's terminal session is already open, so asking twice starts one session.
+      It gets the same variables as the cleanup command. Leave it empty to dispatch every time.
+    </p>
+    <label for="session_command" class="sr-only">Session check command</label>
+    <textarea id="session_command" name="session_command" rows="2" spellcheck="false" aria-describedby="session-help"
+      class="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none">{{.SessionCommand}}</textarea>
+
     <h2 class="mb-1 mt-8 text-sm font-semibold uppercase tracking-wide text-slate-400">Cleanup command</h2>
     <p id="cleanup-help" class="mb-2 text-sm text-slate-400">
       Runs in a shell when you archive a PR. It should close the terminal session the dispatch command opened.

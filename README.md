@@ -71,6 +71,10 @@ rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude
 Swap in your own terminal and agent. Any command works, as long as it starts
 the agent in `$CRC_DIR` with `$CRC_PROMPT` and returns.
 
+**Session check command.** A shell command that exits 0 when the PR's session is
+already open. crc runs it before a dispatch, so asking for the same review
+twice starts one session. Leave it empty to dispatch every time.
+
 **Cleanup command.** A shell command that closes that session when you archive
 the PR. Leave it empty to leave sessions alone.
 
