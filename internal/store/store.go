@@ -134,7 +134,7 @@ func Open(path string) (*Store, error) {
 const DispatchCommand = "dispatch_command"
 
 var defaults = map[string]string{
-	DispatchCommand: `rex window new "pr-$CRC_NUMBER" -c ~/Workspace/"$CRC_REPO" --focus=false -- claude "/crc-review $CRC_URL"`,
+	DispatchCommand: `rex window new "pr-$CRC_NUMBER" -c ~/Workspace/"$CRC_REPO" --focus=false -- claude "Review this pull request with crc: $CRC_URL. First run 'crc guide review' and follow it exactly."`,
 }
 
 func (s *Store) Setting(key string) (string, error) {

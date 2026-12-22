@@ -1,6 +1,7 @@
 package cli
 
 import (
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -49,6 +50,31 @@ var commands = map[string]func(*app, []string) error{
 
 	"finding resolve": findingResolve,
 	"sync":            syncCmd,
+	"guide":           guideCmd,
+}
+
+//go:embed guide/review.md
+var reviewGuide string
+
+//go:embed guide/judge.md
+var judgeGuide string
+
+// The instructions ship in the binary so a dispatched session needs no installed skill.
+func guideCmd(a *app, args []string) error {
+	fs := flags("guide review|judge")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	switch pos[0] {
+	case "review":
+		fmt.Fprint(a.out, reviewGuide)
+	case "judge":
+		fmt.Fprint(a.out, judgeGuide)
+	default:
+		return fail{2, "unknown guide " + pos[0], usageText(fs)}
+	}
+	return nil
 }
 
 var fetchState = gh.FetchState

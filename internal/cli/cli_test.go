@@ -268,6 +268,17 @@ func TestA_review_submitted_before_crc_staged_anything_leaves_the_pr_where_it_is
 	want(t, out, "moved: 0 PRs changed state")
 }
 
+func TestThe_review_guide_comes_out_of_the_binary(t *testing.T) {
+	crc := setup(t)
+
+	out, code := crc("guide", "review")
+
+	want(t, out, "crc add <pr-url>", "crc guide judge", "crc round export")
+	if code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+}
+
 func TestStarting_a_run_that_is_already_running_returns_it(t *testing.T) {
 	crc := setup(t)
 	crc("add", url)
