@@ -456,7 +456,7 @@ func TestA_finding_links_its_lines_on_github_at_the_reviewed_commit(t *testing.T
 }
 
 func TestA_tilde_in_review_text_is_not_a_strikethrough(t *testing.T) {
-	got := string(md("dotnet test --filter Name~FeeRollup|Name~CostRollup"))
+	got := string(md("dotnet test --filter Name~Limiter|Name~Quota"))
 
 	if strings.Contains(got, "<del>") {
 		t.Errorf("struck out:\n%s", got)
