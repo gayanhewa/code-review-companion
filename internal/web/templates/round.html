@@ -29,7 +29,12 @@
 
   {{if or .CanDispatch .Notice}}
   <div class="mb-6 flex items-center gap-3">
-    {{if .CanDispatch}}<button type="button" hx-post="/round/{{.Round.ID}}/dispatch" hx-disabled-elt="this"
+    {{if .CanDispatch}}<label for="model" class="sr-only">Model</label>
+    <select id="model" name="model" class="rounded border border-slate-700 bg-slate-900 px-2 py-2 text-sm text-white">
+      <option value="">{{if .ReviewModel}}Default ({{.ReviewModel}}){{else}}Agent's default model{{end}}</option>
+      {{range .Models}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+    <button type="button" hx-post="/round/{{.Round.ID}}/dispatch" hx-include="#model" hx-disabled-elt="this"
       {{if .Round.Dispatched}}title="A session was started for this round. Press to check it is still open, and start another if it is not."{{end}}
       class="rounded px-4 py-2 text-sm font-medium disabled:opacity-50 {{if .Round.Dispatched}}border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800{{else}}bg-sky-700 text-white hover:bg-sky-600{{end}}">{{if .Round.Dispatched}}Review requested{{else if eq .PR.State "re-review-needed"}}Start re-review{{else}}Start review{{end}}</button>{{end}}
     {{if .Notice}}<span role="status" class="text-sm text-slate-300">{{.Notice}}</span>{{end}}

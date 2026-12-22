@@ -120,6 +120,11 @@ func Open(path string) (*Store, error) {
 		`CREATE TABLE repo (name TEXT PRIMARY KEY, dir TEXT NOT NULL, skill TEXT NOT NULL DEFAULT '')`,
 		`ALTER TABLE pr ADD COLUMN archived_at TEXT`,
 		`ALTER TABLE round ADD COLUMN dispatched_at TEXT`,
+		// A saved dispatch command that is an earlier default was never customised. Dropping it lets
+		// the current default apply, which the session check and cleanup defaults are paired with.
+		`DELETE FROM setting WHERE key = 'dispatch_command' AND value IN (
+			'rex window new "pr-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"',
+			'rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"')`,
 	}
 	// schema.sql is always the latest shape, so a new database skips the steps after it.
 	if version == 0 {
@@ -130,7 +135,7 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 6`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 7`); err != nil {
 		return nil, err
 	}
 	return &Store{db}, nil
@@ -140,11 +145,19 @@ func Open(path string) (*Store, error) {
 const DispatchCommand = "dispatch_command"
 
 var defaults = map[string]string{
-	DispatchCommand: `rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"`,
+	DispatchCommand: `rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude ${CRC_MODEL:+--model "$CRC_MODEL"} "$CRC_PROMPT"`,
+	Models:          "fable\nopus\nsonnet\nhaiku",
 	SessionCommand:  `rex window ls | grep -qF "crc-$CRC_REPO-$CRC_NUMBER"`,
 	// A PR whose tab is already gone has nothing to clean up, so only close a tab that is listed.
 	CleanupCommand: `! rex window ls | grep -qF "crc-$CRC_REPO-$CRC_NUMBER" || rex window close "crc-$CRC_REPO-$CRC_NUMBER"`,
 }
+
+// Models is the setting listing the models a review can be dispatched with, one per line.
+// ReviewModel is the one used when a dispatch names none; empty leaves it to the agent.
+const (
+	Models      = "models"
+	ReviewModel = "review_model"
+)
 
 // SessionCommand is the setting holding the shell command that exits 0 when a PR's terminal session is open.
 const SessionCommand = "session_command"

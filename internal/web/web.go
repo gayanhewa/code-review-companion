@@ -61,7 +61,13 @@ func Handler(st *store.Store) http.Handler {
 			fail(w, err)
 			return
 		}
-		render(w, "queue", map[string]any{"Rows": q, "Archived": archived, "Note": r.URL.Query().Get("note")})
+		names, fallback, err := models(st)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		render(w, "queue", map[string]any{"Rows": q, "Archived": archived, "Note": r.URL.Query().Get("note"),
+			"Models": names, "ReviewModel": fallback})
 	})
 
 	// Archiving a PR also closes its terminal session. A cleanup that fails does not undo the archive.
@@ -99,7 +105,7 @@ func Handler(st *store.Store) http.Handler {
 				p.HeadSHA, p.BaseSHA)
 		}
 		if err == nil {
-			if _, err = dispatch(st, pr, round.ID); err != nil {
+			if _, err = dispatch(st, pr, round.ID, r.FormValue("model")); err != nil {
 				err = fmt.Errorf("the PR is tracked, but %w", err)
 			}
 		}
@@ -128,7 +134,7 @@ func Handler(st *store.Store) http.Handler {
 			return
 		}
 		notice := "Review dispatched to a terminal session."
-		if open, err := dispatch(st, pr, id); err != nil {
+		if open, err := dispatch(st, pr, id, r.FormValue("model")); err != nil {
 			notice = "Not dispatched: " + err.Error()
 		} else if open {
 			notice = "A session for this PR is already open. Nothing new was started."
@@ -179,7 +185,19 @@ func Handler(st *store.Store) http.Handler {
 			renderSettings(w, st, "", "There is no global skill named "+name+".")
 			return
 		}
+		list := strings.Join(strings.Fields(r.FormValue("models")), "\n")
+		model := r.FormValue("review_model")
+		if model != "" && !slices.Contains(strings.Fields(list), model) {
+			renderSettings(w, st, "", model+" is the default model but is not in the list of models.")
+			return
+		}
 		err := st.SetSetting(store.DispatchCommand, strings.TrimSpace(r.FormValue("dispatch_command")))
+		if err == nil {
+			err = st.SetSetting(store.Models, list)
+		}
+		if err == nil {
+			err = st.SetSetting(store.ReviewModel, model)
+		}
 		if err == nil {
 			err = st.SetSetting(store.SessionCommand, strings.TrimSpace(r.FormValue("session_command")))
 		}
@@ -264,6 +282,11 @@ func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem stri
 		fail(w, err)
 		return
 	}
+	list, model, err := models(st)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	repos, err := st.Repos()
 	if err != nil {
 		fail(w, err)
@@ -274,9 +297,19 @@ func renderSettings(w http.ResponseWriter, st *store.Store, notice, problem stri
 		views[i] = repoView{r, skillsIn(r.Dir)}
 	}
 	render(w, "settings", map[string]any{
-		"DispatchCommand": cmd, "CleanupCommand": cleanup, "SessionCommand": session, "ReviewSkill": fallback, "Global": globalSkills(), "Repos": views,
+		"DispatchCommand": cmd, "CleanupCommand": cleanup, "SessionCommand": session, "ReviewSkill": fallback, "Models": list, "ReviewModel": model, "Global": globalSkills(), "Repos": views,
 		"Notice": notice, "Problem": problem,
 	})
+}
+
+// models returns the models a review can run on, and the default one ("" leaves it to the agent).
+func models(st *store.Store) ([]string, string, error) {
+	list, err := st.Setting(store.Models)
+	if err != nil {
+		return nil, "", err
+	}
+	fallback, err := st.Setting(store.ReviewModel)
+	return strings.Fields(list), fallback, err
 }
 
 // reviewPrompt opens the dispatched session. The skill mapped to the repository wins,
@@ -299,15 +332,24 @@ func reviewPrompt(st *store.Store, pr store.PR, repo store.Repo) (string, error)
 
 // dispatch starts a review of pr in a terminal session, in the repository's folder.
 // It reports true, and starts nothing, when the PR's session is already open.
-func dispatch(st *store.Store, pr store.PR, roundID int64) (bool, error) {
-	open, err := launch(st, pr)
+func dispatch(st *store.Store, pr store.PR, roundID int64, model string) (bool, error) {
+	open, err := launch(st, pr, model)
 	if err == nil {
 		err = st.MarkDispatched(roundID)
 	}
 	return open, err
 }
 
-func launch(st *store.Store, pr store.PR) (bool, error) {
+func launch(st *store.Store, pr store.PR, model string) (bool, error) {
+	list, fallback, err := models(st)
+	if err != nil {
+		return false, err
+	}
+	if model == "" {
+		model = fallback
+	} else if !slices.Contains(list, model) {
+		return false, fmt.Errorf("%s is not a model listed in Settings", model)
+	}
 	if ran, err := hook(st, store.SessionCommand, pr); ran && err == nil {
 		return true, nil
 	}
@@ -323,7 +365,7 @@ func launch(st *store.Store, pr store.PR) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	ran, err := hook(st, store.DispatchCommand, pr, "CRC_DIR="+repos[at].Dir, "CRC_PROMPT="+prompt)
+	ran, err := hook(st, store.DispatchCommand, pr, "CRC_DIR="+repos[at].Dir, "CRC_PROMPT="+prompt, "CRC_MODEL="+model)
 	if err == nil && !ran {
 		err = errors.New("no dispatch command is set. Add one in Settings")
 	}
@@ -410,6 +452,11 @@ func renderRound(w http.ResponseWriter, st *store.Store, id int64, notice string
 		fail(w, err)
 		return
 	}
+	list, fallback, err := models(st)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	groups := []group{{Ruling: "carried"}, {Ruling: "confirmed"}, {Ruling: "uncertain"}, {Ruling: "pending"}, {Ruling: "refuted"}}
 	for _, f := range findings {
 		if f.CarriedFrom != 0 {
@@ -428,6 +475,7 @@ func renderRound(w http.ResponseWriter, st *store.Store, id int64, notice string
 		"Total": len(findings), "Live": pr.State == "reviewing",
 		"Verdict": store.Verdict(findings, round.VerdictOverride), "Kept": kept, "Undecided": undecided,
 		"CanDispatch": pr.State == "re-review-needed" || len(runs) == 0, "Notice": notice,
+		"Models": list, "ReviewModel": fallback,
 	})
 }
 

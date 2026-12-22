@@ -61,11 +61,14 @@ skills in its `.claude/skills` folder or your global ones. The mapped skill
 wins. With none mapped, the fallback skill applies. With no fallback, the
 session follows crc's built-in guide alone.
 
+**Review model.** The default model for a review, picked from a list you can
+edit. The Add box and the Start review button can override it per dispatch.
+
 **Dispatch command.** A shell command that opens a terminal session for a
 review, then returns. The default:
 
 ```
-rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude "$CRC_PROMPT"
+rex window new "crc-$CRC_REPO-$CRC_NUMBER" -c "$CRC_DIR" --focus=false -- claude ${CRC_MODEL:+--model "$CRC_MODEL"} "$CRC_PROMPT"
 ```
 
 Swap in your own terminal and agent. Any command works, as long as it starts
@@ -86,6 +89,7 @@ Both commands get the PR as environment variables:
 | `CRC_OWNER`, `CRC_REPO`, `CRC_NUMBER` | its parts |
 | `CRC_DIR` | the repository folder (dispatch only) |
 | `CRC_PROMPT` | what to tell the session (dispatch only) |
+| `CRC_MODEL` | the chosen model, empty for the agent's default (dispatch only) |
 
 ## The CLI
 

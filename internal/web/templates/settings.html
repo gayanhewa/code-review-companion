@@ -58,10 +58,22 @@
       {{template "skill-options" dict "List" .Global "Selected" .ReviewSkill}}
     </select>
 
+    <h2 class="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-400">Review model</h2>
+    <p class="mb-2 text-sm text-slate-400">The model a review runs on unless you pick another when you dispatch. It reaches the dispatch command as <code class="text-slate-200">$CRC_MODEL</code>.</p>
+    <label for="review_model" class="sr-only">Default review model</label>
+    <select id="review_model" name="review_model" class="mb-3 w-full rounded border border-slate-700 bg-slate-900 px-2 py-2 text-sm text-white">
+      <option value="">The agent's own default</option>
+      {{range .Models}}<option value="{{.}}" {{if eq . $.ReviewModel}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <label for="models" class="mb-1 block text-sm text-slate-400">Models to choose from, one per line, as your agent names them</label>
+    <textarea id="models" name="models" rows="4" spellcheck="false"
+      class="mb-8 w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none">{{range .Models}}{{.}}
+{{end}}</textarea>
+
     <h2 class="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-400">Dispatch command</h2>
     <p id="dispatch-help" class="mb-2 text-sm text-slate-400">
       Runs in a shell when you add a PR or press Start review. It should open a terminal session, then return.
-      It gets <code class="text-slate-200">$CRC_DIR</code> (the repository folder), <code class="text-slate-200">$CRC_PROMPT</code> (what to tell the session),
+      It gets <code class="text-slate-200">$CRC_DIR</code> (the repository folder), <code class="text-slate-200">$CRC_PROMPT</code> (what to tell the session), <code class="text-slate-200">$CRC_MODEL</code> (empty for the agent's default),
       <code class="text-slate-200">$CRC_URL</code>, <code class="text-slate-200">$CRC_OWNER</code>, <code class="text-slate-200">$CRC_REPO</code>
       and <code class="text-slate-200">$CRC_NUMBER</code>. Leave it empty to turn dispatch off.
     </p>

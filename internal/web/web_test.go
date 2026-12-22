@@ -221,7 +221,7 @@ func TestA_pr_url_cannot_inject_into_the_dispatch_command(t *testing.T) {
 func TestA_saved_dispatch_command_is_shown_back(t *testing.T) {
 	st, _ := reviewInProgress(t)
 
-	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&session_command=&cleanup_command=&review_skill=", true)
+	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude&models=opus%0Asonnet&review_model=opus&session_command=&cleanup_command=&review_skill=", true)
 
 	if !strings.Contains(body, "tmux new-window claude") || !strings.Contains(body, "Saved.") {
 		t.Errorf("settings page does not show the saved command:\n%s", body)
@@ -588,5 +588,56 @@ func TestThe_start_button_reads_review_requested_once_a_session_was_started(t *t
 	if !strings.Contains(before, ">Start review</button>") || !strings.Contains(after, ">Review requested</button>") {
 		t.Errorf("before has Start review: %v, after has Review requested: %v",
 			strings.Contains(before, ">Start review</button>"), strings.Contains(after, ">Review requested</button>"))
+	}
+}
+
+func dispatchedModel(t *testing.T, st *store.Store, form string) (string, string) {
+	t.Helper()
+	seen := filepath.Join(t.TempDir(), "model")
+	st.SetSetting(store.DispatchCommand, `echo "[$CRC_MODEL]" > `+seen)
+	_, body := post(t, st, "/round/1/dispatch", form, true)
+	got, _ := os.ReadFile(seen)
+	return strings.TrimSpace(string(got)), body
+}
+
+func TestA_review_runs_on_the_default_model_from_settings(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetSetting(store.ReviewModel, "opus")
+
+	got, _ := dispatchedModel(t, st, "")
+
+	if got != "[opus]" {
+		t.Errorf("dispatched with %s", got)
+	}
+}
+
+func TestA_model_picked_at_dispatch_overrides_the_default(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetSetting(store.ReviewModel, "opus")
+
+	got, _ := dispatchedModel(t, st, "model=sonnet")
+
+	if got != "[sonnet]" {
+		t.Errorf("dispatched with %s", got)
+	}
+}
+
+func TestWith_no_default_model_the_agent_picks_its_own(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	got, _ := dispatchedModel(t, st, "")
+
+	if got != "[]" {
+		t.Errorf("dispatched with %s", got)
+	}
+}
+
+func TestA_model_that_is_not_listed_is_not_dispatched(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	got, body := dispatchedModel(t, st, "model=made-up")
+
+	if got != "" || !strings.Contains(body, "made-up is not a model listed in Settings") {
+		t.Errorf("dispatched with %q", got)
 	}
 }
