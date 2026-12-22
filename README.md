@@ -8,6 +8,30 @@ review to GitHub.
 It runs on your machine: one Go binary, a SQLite file, and a web page on
 localhost.
 
+## What it looks like
+
+The queue. Paste a pull request URL to start a review.
+
+![The queue page with one pull request in review](docs/screenshots/queue.png)
+
+A round. Each finding shows its code, the evidence, a suggested fix and the
+judge's ruling. Keep or Drop decides what goes to GitHub.
+
+![A round page with a proposed verdict and four judged findings](docs/screenshots/round.png)
+
+The summary: what the PR does, and each acceptance criterion with evidence.
+
+![The summary of a round, with an acceptance criteria table](docs/screenshots/summary.png)
+
+The submit page. Kept findings become draft comments you can edit.
+
+![The submit page with a verdict, a review body and one inline comment](docs/screenshots/submit.png)
+
+Settings: repositories, review skill, model, and the shell commands that open
+and close a session.
+
+![The settings page](docs/screenshots/settings.png)
+
 ## How a review goes
 
 1. You paste a pull request URL into the queue page.
