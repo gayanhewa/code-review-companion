@@ -119,7 +119,7 @@ func SubmitReview(url, commit, event, body string, comments []Comment) (string, 
 	if m == nil {
 		return "", fmt.Errorf("%q is not a GitHub pull request URL", url)
 	}
-	req, err := json.Marshal(map[string]any{"commit_id": commit, "event": event, "body": body, "comments": comments})
+	req, err := reviewRequest(commit, event, body, comments)
 	if err != nil {
 		return "", err
 	}
@@ -143,4 +143,13 @@ func SubmitReview(url, commit, event, body string, comments []Comment) (string, 
 		return "", errors.New("GitHub did not accept the review: " + why)
 	}
 	return v.HTMLURL, nil
+}
+
+// GitHub rejects "comments": null, so a review with no inline comments leaves the field out.
+func reviewRequest(commit, event, body string, comments []Comment) ([]byte, error) {
+	req := map[string]any{"commit_id": commit, "event": event, "body": body}
+	if len(comments) > 0 {
+		req["comments"] = comments
+	}
+	return json.Marshal(req)
 }
