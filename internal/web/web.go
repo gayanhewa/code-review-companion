@@ -8,9 +8,13 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
+	"crc/internal/gh"
 	"crc/internal/store"
 )
+
+var fetch = gh.Fetch
 
 //go:embed static templates
 var files embed.FS
@@ -49,6 +53,25 @@ func Handler(st *store.Store) http.Handler {
 			return
 		}
 		render(w, "queue", q)
+	})
+
+	mux.HandleFunc("POST /pr", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("HX-Request") == "" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		p, err := fetch(strings.TrimSpace(r.FormValue("url")))
+		var round store.Round
+		if err == nil {
+			_, round, _, err = st.AddPR(store.PR{Repo: p.Repo, Number: p.Number, URL: p.URL, Title: p.Title, Author: p.Author},
+				p.HeadSHA, p.BaseSHA)
+		}
+		if err != nil {
+			// 200 so htmx swaps the message into the form's error slot.
+			template.HTMLEscape(w, []byte(err.Error()))
+			return
+		}
+		w.Header().Set("HX-Redirect", "/round/"+strconv.FormatInt(round.ID, 10))
 	})
 
 	mux.HandleFunc("GET /round/{id}", func(w http.ResponseWriter, r *http.Request) {

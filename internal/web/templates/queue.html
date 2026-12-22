@@ -1,6 +1,16 @@
 {{define "title"}}Queue{{end}}
 
 {{define "content"}}
+<form hx-post="/pr" hx-target="#add-error" hx-swap="innerHTML" hx-disabled-elt="find button" class="mb-8">
+  <label for="url" class="mb-2 block text-sm font-medium text-slate-300">Add a pull request</label>
+  <div class="flex gap-2">
+    <input id="url" name="url" type="url" required placeholder="https://github.com/owner/repo/pull/123"
+      class="flex-1 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+    <button class="rounded bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-50">Add</button>
+  </div>
+  <p id="add-error" role="alert" class="mt-2 text-sm text-rose-300"></p>
+</form>
+
 <section id="queue" hx-get="/" hx-select="#queue" hx-trigger="every 5s" hx-swap="outerHTML">
   <h1 class="mb-4 text-xl font-semibold text-white">Queue</h1>
   {{if .}}

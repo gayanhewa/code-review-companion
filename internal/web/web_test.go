@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"crc/internal/gh"
 	"crc/internal/store"
 )
 
@@ -153,6 +154,38 @@ func TestThe_second_round_shows_what_was_asked_for_and_links_back_to_the_first(t
 		if !strings.Contains(body, s) {
 			t.Errorf("page missing %q", s)
 		}
+	}
+}
+
+func TestPasting_a_pr_url_tracks_it_and_opens_its_round(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	fetch = func(url string) (gh.PR, error) {
+		return gh.PR{Repo: "acme/app", Number: 9, URL: url, Title: "Fix retries", Author: "kim", HeadSHA: "ccc333", BaseSHA: "base00"}, nil
+	}
+	t.Cleanup(func() { fetch = gh.Fetch })
+
+	req := httptest.NewRequest(http.MethodPost, "/pr", strings.NewReader("url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F9"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	Handler(st).ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("HX-Redirect"); got != "/round/2" {
+		t.Errorf("redirect %q, want /round/2", got)
+	}
+	_, body := get(t, st, "/")
+	if !strings.Contains(body, "Fix retries") {
+		t.Error("queue does not list the pasted PR")
+	}
+}
+
+func TestPasting_something_that_is_not_a_pr_url_says_so(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	code, body := post(t, st, "/pr", "url=nonsense", true)
+
+	if code != http.StatusOK || !strings.Contains(body, "is not a GitHub pull request URL") || strings.Contains(body, "<") {
+		t.Errorf("status %d, body %q", code, body)
 	}
 }
 
