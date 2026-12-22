@@ -19,6 +19,14 @@
     {{end}}
   </nav>
 
+  {{if or .CanDispatch .Notice}}
+  <div class="mb-6 flex items-center gap-3">
+    {{if .CanDispatch}}<button type="button" hx-post="/round/{{.Round.ID}}/dispatch" hx-disabled-elt="this"
+      class="rounded bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-50">{{if eq .PR.State "re-review-needed"}}Start re-review{{else}}Start review{{end}}</button>{{end}}
+    {{if .Notice}}<span role="status" class="text-sm text-slate-300">{{.Notice}}</span>{{end}}
+  </div>
+  {{end}}
+
   {{if .Total}}
   <section aria-label="Verdict" class="mb-8 flex items-center gap-4 rounded border p-4
     {{if eq .Verdict "changes"}}border-rose-800 bg-rose-950{{else}}border-emerald-800 bg-emerald-950{{end}}">

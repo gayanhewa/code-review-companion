@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ func reviewInProgress(t *testing.T) (*store.Store, store.Run) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	st.SetSetting(store.DispatchCommand, "true")
 	_, round, _, err := st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
 		Title: "Add rate limit", Author: "sam"}, "aaa111", "base00")
 	if err != nil {
@@ -83,6 +85,7 @@ func post(t *testing.T, st *store.Store, path, body string, htmx bool) (int, str
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Host = "127.0.0.1:7777"
 	if htmx {
 		req.Header.Set("HX-Request", "true")
 	}
@@ -164,9 +167,13 @@ func TestPasting_a_pr_url_tracks_it_and_opens_its_round(t *testing.T) {
 	}
 	t.Cleanup(func() { fetch = gh.Fetch })
 
+	seen := filepath.Join(t.TempDir(), "dispatched")
+	st.SetSetting(store.DispatchCommand, `echo "$CRC_OWNER $CRC_REPO $CRC_NUMBER $CRC_URL" > `+seen)
+
 	req := httptest.NewRequest(http.MethodPost, "/pr", strings.NewReader("url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F9"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
+	req.Host = "localhost:7777"
 	rec := httptest.NewRecorder()
 	Handler(st).ServeHTTP(rec, req)
 
@@ -176,6 +183,71 @@ func TestPasting_a_pr_url_tracks_it_and_opens_its_round(t *testing.T) {
 	_, body := get(t, st, "/")
 	if !strings.Contains(body, "Fix retries") {
 		t.Error("queue does not list the pasted PR")
+	}
+	if got, _ := os.ReadFile(seen); string(got) != "acme app 9 https://github.com/acme/app/pull/9\n" {
+		t.Errorf("dispatch command saw %q", got)
+	}
+}
+
+func TestA_failing_dispatch_command_keeps_the_pr_and_says_why(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.SetSetting(store.DispatchCommand, "echo no such terminal >&2; exit 3")
+
+	_, body := post(t, st, "/round/1/dispatch", "", true)
+
+	if !strings.Contains(body, "Not dispatched: the dispatch command failed: no such terminal") {
+		t.Errorf("failure not shown:\n%s", body)
+	}
+}
+
+func TestA_pr_url_cannot_inject_into_the_dispatch_command(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	dir := t.TempDir()
+	st.SetSetting(store.DispatchCommand, `echo "$CRC_URL" > `+filepath.Join(dir, "url"))
+	st.AddPR(store.PR{Repo: "acme/app", Number: 8, URL: `x"; touch ` + filepath.Join(dir, "pwned") + `; "`, Title: "t", Author: "a"}, "h", "b")
+
+	post(t, st, "/round/2/dispatch", "", true)
+
+	if _, err := os.Stat(filepath.Join(dir, "pwned")); err == nil {
+		t.Error("the URL ran as shell")
+	}
+}
+
+func TestA_saved_dispatch_command_is_shown_back(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, body := post(t, st, "/settings", "dispatch_command=tmux+new-window+claude", true)
+
+	if !strings.Contains(body, "tmux new-window claude") || !strings.Contains(body, "Saved.") {
+		t.Errorf("settings page does not show the saved command:\n%s", body)
+	}
+}
+
+func TestA_write_addressed_to_another_host_name_is_refused(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader("dispatch_command=evil"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Host = "attacker.example:7777"
+	rec := httptest.NewRecorder()
+
+	Handler(st).ServeHTTP(rec, req)
+
+	cmd, _ := st.Setting(store.DispatchCommand)
+	if rec.Code != http.StatusForbidden || cmd != "true" {
+		t.Errorf("status %d, command %q", rec.Code, cmd)
+	}
+}
+
+func TestA_round_with_no_runs_offers_to_start_the_review(t *testing.T) {
+	st, _ := reviewInProgress(t)
+
+	_, withRun := get(t, st, "/round/1")
+	st.AddPR(store.PR{Repo: "acme/app", Number: 8, URL: "u", Title: "t", Author: "a"}, "h", "b")
+	_, fresh := get(t, st, "/round/2")
+
+	if strings.Contains(withRun, "Start review") || !strings.Contains(fresh, "Start review") {
+		t.Error("Start review should show only on a round with no runs")
 	}
 }
 

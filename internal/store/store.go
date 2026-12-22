@@ -110,16 +110,45 @@ func Open(path string) (*Store, error) {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	switch version {
-	case 0:
-		_, err = db.Exec(schema)
-	case 1:
-		_, err = db.Exec(`ALTER TABLE finding ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 2`)
+	migrations := []string{
+		schema,
+		`ALTER TABLE finding ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''`,
+		`CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 	}
-	if err != nil {
+	// schema.sql is always the latest shape, so a new database skips the steps after it.
+	if version == 0 {
+		migrations = migrations[:1]
+	}
+	for _, m := range migrations[min(version, len(migrations)):] {
+		if _, err := db.Exec(m); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 3`); err != nil {
 		return nil, err
 	}
 	return &Store{db}, nil
+}
+
+// DispatchCommand is the setting holding the shell command that starts a review in a terminal.
+const DispatchCommand = "dispatch_command"
+
+var defaults = map[string]string{
+	DispatchCommand: `rex window new "pr-$CRC_NUMBER" -c ~/Workspace/"$CRC_REPO" --focus=false -- claude "/crc-review $CRC_URL"`,
+}
+
+func (s *Store) Setting(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM setting WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return defaults[key], nil
+	}
+	return v, err
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }

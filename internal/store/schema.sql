@@ -56,4 +56,7 @@ CREATE TABLE finding (
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-PRAGMA user_version = 2;
+CREATE TABLE setting (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
