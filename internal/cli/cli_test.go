@@ -224,6 +224,50 @@ func TestA_finding_raised_this_round_cannot_be_resolved_as_carried(t *testing.T)
 	}
 }
 
+func onGitHub(t *testing.T, s gh.State) {
+	fetchState = func(string) (gh.State, error) { return s, nil }
+	t.Cleanup(func() { fetchState = gh.FetchState })
+}
+
+func TestAn_author_push_flips_the_pr_to_re_review_needed(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	onGitHub(t, gh.State{HeadSHA: "bbb222"})
+
+	out, _ := crc("sync")
+
+	want(t, out, "moved[1]{id,repo,number,from,to}:\n  1,acme/app,7,reviewing,re-review-needed")
+}
+
+func TestA_merged_pr_is_done(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	onGitHub(t, gh.State{HeadSHA: "aaa111", Closed: true})
+
+	crc("sync")
+
+	out, _ := crc("round", "view", "1")
+	want(t, out, "state: done")
+}
+
+func TestSubmitting_the_staged_review_moves_the_pr_to_waiting_on_author(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	crc("round", "staged", "1", "--review-url", "https://github.com/acme/app/pull/7#pullrequestreview-1")
+	onGitHub(t, gh.State{HeadSHA: "aaa111", Reviewed: true})
+
+	crc("sync")
+
+	out, _ := crc("round", "view", "1")
+	want(t, out, "state: waiting-on-author")
+}
+
+func TestA_review_submitted_before_crc_staged_anything_leaves_the_pr_where_it_is(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	onGitHub(t, gh.State{HeadSHA: "aaa111", Reviewed: true})
+
+	out, _ := crc("sync")
+
+	want(t, out, "moved: 0 PRs changed state")
+}
+
 func TestStarting_a_run_that_is_already_running_returns_it(t *testing.T) {
 	crc := setup(t)
 	crc("add", url)

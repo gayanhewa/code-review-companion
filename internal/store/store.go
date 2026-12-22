@@ -85,6 +85,7 @@ type QueueRow struct {
 	PR       PR
 	RoundID  int64
 	N        int
+	HeadSHA  string
 	Findings int
 }
 
@@ -190,10 +191,12 @@ func (s *Store) Round(id int64) (Round, PR, error) {
 }
 
 func (s *Store) Queue() ([]QueueRow, error) {
-	rows, err := s.db.Query(`SELECT p.id, p.repo, p.number, p.url, p.title, p.author, p.state, r.id, r.n,
+	// What needs the user comes first.
+	rows, err := s.db.Query(`SELECT p.id, p.repo, p.number, p.url, p.title, p.author, p.state, r.id, r.n, r.head_sha,
 		(SELECT count(*) FROM finding f WHERE f.round_id = r.id)
 		FROM pr p JOIN round r ON r.pr_id = p.id AND r.n = (SELECT max(n) FROM round WHERE pr_id = p.id)
-		ORDER BY p.id DESC`)
+		ORDER BY CASE p.state WHEN 're-review-needed' THEN 0 WHEN 'deciding' THEN 1 WHEN 'reviewing' THEN 2
+			WHEN 'staged' THEN 3 WHEN 'waiting-on-author' THEN 4 ELSE 5 END, p.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +205,7 @@ func (s *Store) Queue() ([]QueueRow, error) {
 	for rows.Next() {
 		var q QueueRow
 		if err := rows.Scan(&q.PR.ID, &q.PR.Repo, &q.PR.Number, &q.PR.URL, &q.PR.Title, &q.PR.Author, &q.PR.State,
-			&q.RoundID, &q.N, &q.Findings); err != nil {
+			&q.RoundID, &q.N, &q.HeadSHA, &q.Findings); err != nil {
 			return nil, err
 		}
 		out = append(out, q)
@@ -348,6 +351,11 @@ func (s *Store) Rounds(prID int64) ([]Round, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) SetPRState(prID int64, state string) error {
+	_, err := s.db.Exec(`UPDATE pr SET state = ? WHERE id = ?`, state, prID)
+	return err
 }
 
 func (s *Store) setRound(roundID int64, column, value string) error {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"crc/internal/gh"
 	"crc/internal/store"
@@ -47,6 +48,63 @@ var commands = map[string]func(*app, []string) error{
 	"round staged":  roundStaged,
 
 	"finding resolve": findingResolve,
+	"sync":            syncCmd,
+}
+
+var fetchState = gh.FetchState
+
+// syncPRs moves tracked PRs on from what GitHub shows: closed or merged is done, a head
+// the latest round has not seen needs a re-review, and a staged review the user has
+// submitted is waiting on the author. It returns one line per PR that moved.
+func syncPRs(st *store.Store) ([][]any, error) {
+	q, err := st.Queue()
+	if err != nil {
+		return nil, err
+	}
+	var moved [][]any
+	for _, row := range q {
+		if row.PR.State == "done" {
+			continue
+		}
+		s, err := fetchState(row.PR.URL)
+		if err != nil {
+			return moved, err
+		}
+		next := row.PR.State
+		switch {
+		case s.Closed:
+			next = "done"
+		case s.HeadSHA != row.HeadSHA:
+			next = "re-review-needed"
+		case s.Reviewed && row.PR.State == "staged":
+			next = "waiting-on-author"
+		}
+		if next == row.PR.State {
+			continue
+		}
+		if err := st.SetPRState(row.PR.ID, next); err != nil {
+			return moved, err
+		}
+		moved = append(moved, []any{row.PR.ID, row.PR.Repo, row.PR.Number, row.PR.State, next})
+	}
+	return moved, nil
+}
+
+func syncCmd(a *app, args []string) error {
+	if _, err := parse(flags("sync"), args, 0); err != nil {
+		return err
+	}
+	moved, err := syncPRs(a.st)
+	if err != nil {
+		return err
+	}
+	if len(moved) == 0 {
+		fmt.Fprintln(a.out, "moved: 0 PRs changed state on GitHub")
+		return nil
+	}
+	table(a.out, "moved", []string{"id", "repo", "number", "from", "to"}, moved)
+	help(a.out, "Run `crc add <pr-url>` on a PR that is re-review-needed to open its next round")
+	return nil
 }
 
 func roundExport(a *app, args []string) error {
@@ -178,6 +236,13 @@ func serve(a *app, args []string) error {
 	if _, err := parse(fs, args, 0); err != nil {
 		return err
 	}
+	go func() {
+		for ; ; time.Sleep(5 * time.Minute) {
+			if _, err := syncPRs(a.st); err != nil {
+				fmt.Fprintln(os.Stderr, "sync:", err)
+			}
+		}
+	}()
 	fmt.Fprintf(a.out, "serving: http://%s\n", *addr)
 	return http.ListenAndServe(*addr, web.Handler(a.st))
 }

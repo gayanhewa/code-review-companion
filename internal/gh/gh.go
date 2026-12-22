@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 type PR struct {
@@ -16,6 +17,47 @@ type PR struct {
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/(\d+)`)
+
+type State struct {
+	HeadSHA string
+	Closed  bool // merged or closed
+	// Reviewed: the signed-in user has submitted a review on HeadSHA.
+	Reviewed bool
+}
+
+var viewer = sync.OnceValues(func() (string, error) {
+	out, err := exec.Command("gh", "api", "user", "--jq", ".login").Output()
+	return strings.TrimSpace(string(out)), err
+})
+
+func FetchState(url string) (State, error) {
+	me, err := viewer()
+	if err != nil {
+		return State{}, errors.New("cannot read the signed-in GitHub user")
+	}
+	out, err := exec.Command("gh", "pr", "view", url, "--json", "headRefOid,state,reviews").Output()
+	if err != nil {
+		return State{}, fmt.Errorf("cannot read %s from GitHub", url)
+	}
+	var v struct {
+		HeadRefOid, State string
+		Reviews           []struct {
+			Author struct{ Login string }
+			State  string
+			Commit struct{ Oid string }
+		}
+	}
+	if err := json.Unmarshal(out, &v); err != nil {
+		return State{}, fmt.Errorf("cannot read %s from GitHub: unexpected response", url)
+	}
+	s := State{HeadSHA: v.HeadRefOid, Closed: v.State != "OPEN"}
+	for _, r := range v.Reviews {
+		if r.Author.Login == me && r.State != "PENDING" && r.Commit.Oid == v.HeadRefOid {
+			s.Reviewed = true
+		}
+	}
+	return s, nil
+}
 
 func Fetch(url string) (PR, error) {
 	m := prURL.FindStringSubmatch(url)
