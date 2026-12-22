@@ -40,7 +40,7 @@ func Counts(fs []Finding) (kept, undecided int) {
 		case "keep":
 			kept++
 		case "undecided":
-			if f.Ruling != "refuted" {
+			if f.Ruling != "refuted" && f.Resolution != "fixed" {
 				undecided++
 			}
 		}
@@ -55,7 +55,8 @@ func Verdict(fs []Finding, override string) string {
 		return override
 	}
 	for _, f := range fs {
-		stands := f.Decision == "keep" || (f.Decision == "undecided" && f.Ruling != "refuted")
+		stands := f.Resolution != "fixed" &&
+			(f.Decision == "keep" || (f.Decision == "undecided" && f.Ruling != "refuted"))
 		if stands && (f.Severity == "blocker" || f.Severity == "should-fix") {
 			return "changes"
 		}
@@ -76,6 +77,8 @@ type Finding struct {
 	Claim, Evidence, Suggestion string
 	Ruling, RulingReason        string
 	Decision                    string
+	CarriedFrom                 int64
+	Resolution, ResolutionNote  string
 }
 
 type QueueRow struct {
@@ -106,10 +109,14 @@ func Open(path string) (*Store, error) {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if version == 0 {
-		if _, err := db.Exec(schema); err != nil {
-			return nil, err
-		}
+	switch version {
+	case 0:
+		_, err = db.Exec(schema)
+	case 1:
+		_, err = db.Exec(`ALTER TABLE finding ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 2`)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &Store{db}, nil
 }
@@ -151,12 +158,19 @@ func (s *Store) AddPR(p PR, head, base string) (pr PR, round Round, opened bool,
 		return pr, round, false, tx.Commit()
 	}
 
+	priorID := round.ID
 	round = Round{PRID: pr.ID, N: round.N + 1, HeadSHA: head, BaseSHA: base}
 	res, err := tx.Exec(`INSERT INTO round (pr_id, n, head_sha, base_sha) VALUES (?,?,?,?)`, pr.ID, round.N, head, base)
 	if err != nil {
 		return
 	}
 	round.ID, _ = res.LastInsertId()
+	// What the user asked for last round and the author has not fixed comes along to be checked again.
+	if _, err = tx.Exec(`INSERT INTO finding (round_id, run_id, file, line_start, line_end, snippet, severity, claim, evidence, suggestion, carried_from)
+		SELECT ?, run_id, file, line_start, line_end, snippet, severity, claim, evidence, suggestion, id FROM finding
+		WHERE round_id = ? AND decision = 'keep' AND resolution != 'fixed'`, round.ID, priorID); err != nil {
+		return
+	}
 	if _, err = tx.Exec(`UPDATE pr SET state = 'reviewing' WHERE id = ?`, pr.ID); err != nil {
 		return
 	}
@@ -261,12 +275,12 @@ func (s *Store) Runs(roundID int64) ([]Run, error) {
 }
 
 const findingCols = `id, round_id, run_id, file, line_start, line_end, snippet, severity,
-	claim, evidence, suggestion, ruling, ruling_reason, decision`
+	claim, evidence, suggestion, ruling, ruling_reason, decision, coalesce(carried_from, 0), resolution, resolution_note`
 
 func scanFinding(row interface{ Scan(...any) error }) (Finding, error) {
 	var f Finding
 	err := row.Scan(&f.ID, &f.RoundID, &f.RunID, &f.File, &f.LineStart, &f.LineEnd, &f.Snippet, &f.Severity,
-		&f.Claim, &f.Evidence, &f.Suggestion, &f.Ruling, &f.RulingReason, &f.Decision)
+		&f.Claim, &f.Evidence, &f.Suggestion, &f.Ruling, &f.RulingReason, &f.Decision, &f.CarriedFrom, &f.Resolution, &f.ResolutionNote)
 	return f, err
 }
 
@@ -301,6 +315,39 @@ func (s *Store) Decide(id int64, decision string) (Finding, error) {
 		return Finding{}, err
 	}
 	return s.Finding(id)
+}
+
+// Resolve records whether the author fixed a finding carried from the prior round.
+func (s *Store) Resolve(id int64, resolution, note string) (Finding, error) {
+	res, err := s.db.Exec(`UPDATE finding SET resolution = ?, resolution_note = ? WHERE id = ? AND carried_from IS NOT NULL`, resolution, note, id)
+	if err != nil {
+		return Finding{}, err
+	}
+	f, err := s.Finding(id)
+	if err != nil {
+		return Finding{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Finding{}, fmt.Errorf("finding %d was not carried from a prior round", id)
+	}
+	return f, nil
+}
+
+func (s *Store) Rounds(prID int64) ([]Round, error) {
+	rows, err := s.db.Query(`SELECT id, pr_id, n, head_sha, base_sha FROM round WHERE pr_id = ? ORDER BY n`, prID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Round
+	for rows.Next() {
+		var r Round
+		if err := rows.Scan(&r.ID, &r.PRID, &r.N, &r.HeadSHA, &r.BaseSHA); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) setRound(roundID int64, column, value string) error {

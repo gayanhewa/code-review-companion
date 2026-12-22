@@ -52,7 +52,8 @@ CREATE TABLE finding (
   decision      TEXT NOT NULL DEFAULT 'undecided' CHECK (decision IN ('undecided','keep','drop')),
   carried_from  INTEGER REFERENCES finding(id),
   resolution    TEXT NOT NULL DEFAULT 'n/a' CHECK (resolution IN ('n/a','fixed','not-fixed','partly')),
+  resolution_note TEXT NOT NULL DEFAULT '',
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

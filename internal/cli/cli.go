@@ -45,6 +45,8 @@ var commands = map[string]func(*app, []string) error{
 	"round summary": roundSummary,
 	"round export":  roundExport,
 	"round staged":  roundStaged,
+
+	"finding resolve": findingResolve,
 }
 
 func roundExport(a *app, args []string) error {
@@ -337,11 +339,75 @@ func add(a *app, args []string) error {
 	}
 	obj(a.out, "pr", "id", pr.ID, "repo", pr.Repo, "number", pr.Number, "title", pr.Title, "author", pr.Author, "state", pr.State)
 	obj(a.out, "round", "id", round.ID, "n", round.N, "head_sha", round.HeadSHA, "base_sha", round.BaseSHA, "status", status)
+	if opened && round.N > 1 {
+		return printCarried(a, round)
+	}
 	if opened {
 		help(a.out, fmt.Sprintf("Run `crc run start %d --kind review` to begin the review run", round.ID))
 	} else {
 		help(a.out, fmt.Sprintf("Run `crc round view %d` to see its runs and findings", round.ID))
 	}
+	return nil
+}
+
+func printCarried(a *app, round store.Round) error {
+	rounds, err := a.st.Rounds(round.PRID)
+	if err != nil {
+		return err
+	}
+	all, err := a.st.Findings(round.ID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "prior_head_sha: %s\n", rounds[len(rounds)-2].HeadSHA)
+	if len(all) == 0 {
+		fmt.Fprintln(a.out, "carried: 0 findings were kept last round")
+	} else {
+		rows := make([][]any, len(all))
+		for i, f := range all {
+			rows[i] = []any{f.ID, f.Severity, f.File, f.LineStart, f.Claim}
+		}
+		table(a.out, "carried", []string{"id", "severity", "file", "line", "claim"}, rows)
+	}
+	help(a.out,
+		"Run `crc finding resolve <id> --fixed|--not-fixed|--partly --note \"<what the new commits show>\"` for each carried finding",
+		fmt.Sprintf("Run `crc run start %d --kind review` and review only the diff from prior_head_sha to head_sha", round.ID))
+	return nil
+}
+
+func findingResolve(a *app, args []string) error {
+	fs := flags("finding resolve <id> --fixed|--not-fixed|--partly --note <text>")
+	resolutions := map[string]*bool{
+		"fixed":     fs.Bool("fixed", false, "the new commits fix it"),
+		"not-fixed": fs.Bool("not-fixed", false, "nothing changed for it"),
+		"partly":    fs.Bool("partly", false, "fixed in part"),
+	}
+	note := fs.String("note", "", "what the new commits show, with file:line (required)")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	fid, err := id(fs, pos[0])
+	if err != nil {
+		return err
+	}
+	resolution := ""
+	for name, set := range resolutions {
+		if *set && resolution != "" {
+			return fail{2, "pass exactly one of --fixed, --not-fixed, --partly", usageText(fs)}
+		}
+		if *set {
+			resolution = name
+		}
+	}
+	if resolution == "" || *note == "" {
+		return fail{2, "one of --fixed, --not-fixed, --partly and --note are required", usageText(fs)}
+	}
+	f, err := a.st.Resolve(fid, resolution, *note)
+	if err != nil {
+		return err
+	}
+	obj(a.out, "finding", "id", f.ID, "round", f.RoundID, "severity", f.Severity, "resolution", f.Resolution)
 	return nil
 }
 
@@ -405,7 +471,8 @@ func printFinding(a *app, f store.Finding) {
 	obj(a.out, "finding", "id", f.ID, "round", f.RoundID, "run", f.RunID, "severity", f.Severity,
 		"file", f.File, "line_start", f.LineStart, "line_end", f.LineEnd, "snippet", f.Snippet,
 		"claim", f.Claim, "evidence", f.Evidence, "suggestion", f.Suggestion,
-		"ruling", f.Ruling, "ruling_reason", f.RulingReason, "decision", f.Decision)
+		"ruling", f.Ruling, "ruling_reason", f.RulingReason, "decision", f.Decision,
+		"carried_from", f.CarriedFrom, "resolution", f.Resolution, "resolution_note", f.ResolutionNote)
 }
 
 func findingAdd(a *app, args []string) error {

@@ -141,6 +141,21 @@ func TestA_decision_that_is_not_keep_or_drop_is_rejected(t *testing.T) {
 	}
 }
 
+func TestThe_second_round_shows_what_was_asked_for_and_links_back_to_the_first(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	st.Decide(1, "keep")
+	st.AddPR(store.PR{Repo: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", Title: "Add rate limit", Author: "sam"}, "bbb222", "base00")
+	st.Resolve(2, "not-fixed", "limit.go:42 is unchanged")
+
+	_, body := get(t, st, "/round/2")
+
+	for _, s := range []string{"Asked for last round (1)", "not-fixed", "limit.go:42 is unchanged", `href="/round/1"`} {
+		if !strings.Contains(body, s) {
+			t.Errorf("page missing %q", s)
+		}
+	}
+}
+
 func TestA_round_that_does_not_exist_is_a_404(t *testing.T) {
 	st, _ := reviewInProgress(t)
 

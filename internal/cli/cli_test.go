@@ -176,6 +176,54 @@ func TestStaging_the_review_moves_the_pr_to_staged(t *testing.T) {
 	want(t, out, "state: staged")
 }
 
+func keptFindingThenAuthorPushes(t *testing.T) func(args ...string) (string, int) {
+	crc := reviewWithOneFinding(t)
+	crc("finding", "add", "1", "--severity", "nit", "--claim", "Typo in the log line", "--evidence", "limit.go:9")
+	st, err := store.Open(store.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Decide(1, "keep")
+	st.Decide(2, "drop")
+	st.Close()
+	crc("push", "bbb222")
+	return crc
+}
+
+func TestThe_next_round_carries_only_what_was_kept(t *testing.T) {
+	crc := keptFindingThenAuthorPushes(t)
+
+	out, _ := crc("add", url)
+
+	want(t, out, "n: 2", "prior_head_sha: aaa111", "carried[1]{id,severity,file,line,claim}:", "Limiter is shared across tenants", "crc finding resolve")
+	if strings.Contains(out, "Typo in the log line") {
+		t.Errorf("a dropped finding was carried:\n%s", out)
+	}
+}
+
+func TestA_carried_finding_the_author_fixed_no_longer_blocks_approval(t *testing.T) {
+	crc := keptFindingThenAuthorPushes(t)
+	crc("add", url)
+
+	crc("finding", "resolve", "3", "--fixed", "--note", "limit.go:42 now keys by tenant and route")
+
+	out, _ := crc("round", "export", "2")
+	want(t, out, "verdict: approve", "undecided: 0")
+	out, _ = crc("finding", "view", "3")
+	want(t, out, "carried_from: 1", "resolution: fixed")
+}
+
+func TestA_finding_raised_this_round_cannot_be_resolved_as_carried(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+
+	out, code := crc("finding", "resolve", "1", "--fixed", "--note", "n")
+
+	want(t, out, "error: finding 1 was not carried from a prior round")
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+}
+
 func TestStarting_a_run_that_is_already_running_returns_it(t *testing.T) {
 	crc := setup(t)
 	crc("add", url)

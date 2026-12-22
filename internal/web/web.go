@@ -122,8 +122,17 @@ func renderRound(w http.ResponseWriter, st *store.Store, id int64) {
 		fail(w, err)
 		return
 	}
-	groups := []group{{Ruling: "confirmed"}, {Ruling: "uncertain"}, {Ruling: "pending"}, {Ruling: "refuted"}}
+	rounds, err := st.Rounds(pr.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	groups := []group{{Ruling: "carried"}, {Ruling: "confirmed"}, {Ruling: "uncertain"}, {Ruling: "pending"}, {Ruling: "refuted"}}
 	for _, f := range findings {
+		if f.CarriedFrom != 0 {
+			groups[0].Findings = append(groups[0].Findings, f)
+			continue
+		}
 		for i := range groups {
 			if groups[i].Ruling == f.Ruling {
 				groups[i].Findings = append(groups[i].Findings, f)
@@ -132,7 +141,7 @@ func renderRound(w http.ResponseWriter, st *store.Store, id int64) {
 	}
 	kept, undecided := store.Counts(findings)
 	render(w, "round", map[string]any{
-		"PR": pr, "Round": round, "Runs": runs, "Groups": groups,
+		"PR": pr, "Round": round, "Rounds": rounds, "Runs": runs, "Groups": groups,
 		"Total": len(findings), "Live": pr.State == "reviewing",
 		"Verdict": store.Verdict(findings, round.VerdictOverride), "Kept": kept, "Undecided": undecided,
 	})

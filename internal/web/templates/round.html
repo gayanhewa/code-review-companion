@@ -7,11 +7,17 @@
     <h1 class="text-xl font-semibold text-white">{{.PR.Title}}</h1>
     {{template "state" .PR.State}}
   </div>
-  <p class="mb-6 text-sm text-slate-400">
+  <p class="mb-3 text-sm text-slate-400">
     <a href="{{.PR.URL}}" class="text-sky-300 hover:underline">{{.PR.Repo}}#{{.PR.Number}}</a>
-    by {{.PR.Author}} · round {{.Round.N}} · head <code>{{printf "%.7s" .Round.HeadSHA}}</code>
+    by {{.PR.Author}} · head <code>{{printf "%.7s" .Round.HeadSHA}}</code>
     {{range .Runs}} · {{.Kind}}{{if .Model}} ({{.Model}}){{end}}: {{.Status}}{{end}}
   </p>
+  <nav aria-label="Rounds" class="mb-6 flex gap-2 text-xs">
+    {{range .Rounds}}
+    <a href="/round/{{.ID}}" {{if eq .ID $.Round.ID}}aria-current="page"{{end}}
+      class="rounded px-3 py-1 font-medium {{if eq .ID $.Round.ID}}bg-slate-200 text-slate-900{{else}}bg-slate-800 text-slate-300 hover:bg-slate-700{{end}}">Round {{.N}}</a>
+    {{end}}
+  </nav>
 
   {{if .Total}}
   <section aria-label="Verdict" class="mb-8 flex items-center gap-4 rounded border p-4
@@ -47,7 +53,7 @@
     </details>
     {{else}}
     <section class="mb-8">
-      <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">{{.Ruling}} ({{len .Findings}})</h2>
+      <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">{{if eq .Ruling "carried"}}Asked for last round{{else}}{{.Ruling}}{{end}} ({{len .Findings}})</h2>
       <div class="space-y-3">{{range .Findings}}{{template "finding" .}}{{end}}</div>
     </section>
     {{end}}
@@ -77,6 +83,10 @@
       {{if eq .Severity "blocker"}}bg-rose-900 text-rose-200
       {{else if eq .Severity "should-fix"}}bg-amber-900 text-amber-200
       {{else}}bg-slate-800 text-slate-300{{end}}">{{.Severity}}</span>
+    {{if .CarriedFrom}}<span class="rounded px-2 py-0.5 text-xs font-medium
+      {{if eq .Resolution "fixed"}}bg-emerald-900 text-emerald-200
+      {{else if eq .Resolution "n/a"}}bg-slate-800 text-slate-300
+      {{else}}bg-rose-900 text-rose-200{{end}}">{{if eq .Resolution "n/a"}}not checked yet{{else}}{{.Resolution}}{{end}}</span>{{end}}
     {{if .File}}<code class="text-xs text-slate-400">{{.File}}{{if .LineStart}}:{{.LineStart}}{{if gt .LineEnd .LineStart}}-{{.LineEnd}}{{end}}{{end}}</code>{{end}}
     <div class="ml-auto flex gap-2">
       {{template "decide" dict "Finding" . "Value" "keep" "Label" "Keep"}}
@@ -88,5 +98,6 @@
   <p class="whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Evidence:</span> {{.Evidence}}</p>
   {{if .Suggestion}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Fix:</span> {{.Suggestion}}</p>{{end}}
   {{if .RulingReason}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">Judge:</span> {{.RulingReason}}</p>{{end}}
+  {{if .ResolutionNote}}<p class="mt-2 whitespace-pre-wrap text-slate-300"><span class="text-slate-500">This round:</span> {{.ResolutionNote}}</p>{{end}}
 </div>
 {{end}}
