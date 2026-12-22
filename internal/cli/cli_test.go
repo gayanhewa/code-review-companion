@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -93,6 +94,58 @@ func TestFinishing_the_adversarial_run_moves_the_pr_to_deciding(t *testing.T) {
 
 	out, _ := crc("round", "view", "1")
 	want(t, out, "state: deciding")
+}
+
+func reviewWithOneFinding(t *testing.T) func(args ...string) (string, int) {
+	crc := setup(t)
+	crc("add", url)
+	crc("run", "start", "1", "--kind", "review")
+	crc("finding", "add", "1", "--severity", "blocker", "--claim", "Limiter is shared across tenants", "--evidence", "keys by route only")
+	return crc
+}
+
+func TestA_refuted_finding_keeps_the_judges_reason(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+
+	crc("finding", "judge", "1", "--refuted", "--reason", "The key includes tenant id at limit.go:40", "--by", "opus")
+
+	out, _ := crc("finding", "view", "1")
+	want(t, out, "ruling: refuted", `ruling_reason: "The key includes tenant id at limit.go:40"`)
+}
+
+func TestA_ruling_without_a_reason_is_rejected(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+
+	out, code := crc("finding", "judge", "1", "--confirmed")
+
+	want(t, out, "--reason are required")
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestTwo_rulings_on_one_call_are_rejected(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+
+	out, code := crc("finding", "judge", "1", "--confirmed", "--refuted", "--reason", "r")
+
+	want(t, out, "pass exactly one of")
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestA_round_summary_is_stored_from_a_file(t *testing.T) {
+	crc := reviewWithOneFinding(t)
+	path := filepath.Join(t.TempDir(), "summary.txt")
+	os.WriteFile(path, []byte("Adds a per-route rate limit.\nAC1: met\n"), 0o644)
+
+	out, code := crc("round", "summary", "1", "--file", path)
+
+	want(t, out, "round: 1 summary saved")
+	if code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
 }
 
 func TestStarting_a_run_that_is_already_running_returns_it(t *testing.T) {

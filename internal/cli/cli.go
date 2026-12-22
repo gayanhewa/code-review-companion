@@ -33,14 +33,78 @@ type fail struct {
 func (f fail) Error() string { return f.msg }
 
 var commands = map[string]func(*app, []string) error{
-	"add":          add,
-	"run start":    runStart,
-	"run finish":   runFinish,
-	"finding add":  findingAdd,
-	"finding list": findingList,
-	"finding view": findingView,
-	"round view":   roundView,
-	"serve":        serve,
+	"add":           add,
+	"run start":     runStart,
+	"run finish":    runFinish,
+	"finding add":   findingAdd,
+	"finding list":  findingList,
+	"finding view":  findingView,
+	"round view":    roundView,
+	"serve":         serve,
+	"finding judge": findingJudge,
+	"round summary": roundSummary,
+}
+
+func findingJudge(a *app, args []string) error {
+	fs := flags("finding judge <id> --confirmed|--refuted|--uncertain --reason <text> [--by <model>]")
+	rulings := map[string]*bool{
+		"confirmed": fs.Bool("confirmed", false, "the claim holds"),
+		"refuted":   fs.Bool("refuted", false, "the claim is wrong"),
+		"uncertain": fs.Bool("uncertain", false, "could not settle it either way"),
+	}
+	reason := fs.String("reason", "", "why, grounded in the code (required)")
+	by := fs.String("by", "", "model that judged")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	fid, err := id(fs, pos[0])
+	if err != nil {
+		return err
+	}
+	ruling := ""
+	for name, set := range rulings {
+		if *set && ruling != "" {
+			return fail{2, "pass exactly one of --confirmed, --refuted, --uncertain", usageText(fs)}
+		}
+		if *set {
+			ruling = name
+		}
+	}
+	if ruling == "" || *reason == "" {
+		return fail{2, "one of --confirmed, --refuted, --uncertain and --reason are required", usageText(fs)}
+	}
+	f, err := a.st.JudgeFinding(fid, ruling, *reason, *by)
+	if err != nil {
+		return err
+	}
+	obj(a.out, "finding", "id", f.ID, "round", f.RoundID, "severity", f.Severity, "ruling", f.Ruling)
+	return nil
+}
+
+func roundSummary(a *app, args []string) error {
+	fs := flags("round summary <round> --file <path>")
+	path := fs.String("file", "", "text file holding the summary (required)")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	roundID, err := id(fs, pos[0])
+	if err != nil {
+		return err
+	}
+	if *path == "" {
+		return fail{2, "--file is required", usageText(fs)}
+	}
+	text, err := os.ReadFile(*path)
+	if err != nil {
+		return fmt.Errorf("cannot read %s", *path)
+	}
+	if err := a.st.SetSummary(roundID, strings.TrimSpace(string(text))); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "round: %d summary saved (%d chars)\n", roundID, len(strings.TrimSpace(string(text))))
+	return nil
 }
 
 func serve(a *app, args []string) error {

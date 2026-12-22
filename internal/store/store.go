@@ -257,6 +257,24 @@ func (s *Store) Finding(id int64) (Finding, error) {
 	return f, notFound("finding", id, err)
 }
 
+func (s *Store) JudgeFinding(id int64, ruling, reason, by string) (Finding, error) {
+	if _, err := s.db.Exec(`UPDATE finding SET ruling = ?, ruling_reason = ?, ruling_by = ? WHERE id = ?`, ruling, reason, by, id); err != nil {
+		return Finding{}, err
+	}
+	return s.Finding(id)
+}
+
+func (s *Store) SetSummary(roundID int64, summary string) error {
+	res, err := s.db.Exec(`UPDATE round SET summary = ? WHERE id = ?`, summary, roundID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return notFound("round", roundID, sql.ErrNoRows)
+	}
+	return nil
+}
+
 func (s *Store) Findings(roundID int64) ([]Finding, error) {
 	rows, err := s.db.Query(`SELECT `+findingCols+` FROM finding WHERE round_id = ? ORDER BY id`, roundID)
 	if err != nil {
