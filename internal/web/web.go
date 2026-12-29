@@ -133,6 +133,15 @@ func Handler(st *store.Store) http.Handler {
 			fail(w, err)
 			return
 		}
+		if pr.State == "re-review-needed" {
+			next, err := reReview(st, pr, r.FormValue("model"))
+			if err != nil {
+				renderRound(w, st, id, "Not dispatched: "+err.Error())
+				return
+			}
+			w.Header().Set("HX-Redirect", "/round/"+strconv.FormatInt(next, 10))
+			return
+		}
 		notice := "Review dispatched to a terminal session."
 		if open, err := dispatch(st, pr, id, r.FormValue("model")); err != nil {
 			notice = "Not dispatched: " + err.Error()
@@ -338,6 +347,25 @@ func dispatch(st *store.Store, pr store.PR, roundID int64, model string) (bool, 
 		err = st.MarkDispatched(roundID)
 	}
 	return open, err
+}
+
+// reReview opens the next round at the PR's new head and starts its review.
+// The last round's session is closed first, or it would count as this round's.
+func reReview(st *store.Store, pr store.PR, model string) (int64, error) {
+	p, err := fetch(pr.URL)
+	if err != nil {
+		return 0, err
+	}
+	pr, round, _, err := st.AddPR(store.PR{Repo: p.Repo, Number: p.Number, URL: p.URL, Title: p.Title, Author: p.Author},
+		p.HeadSHA, p.BaseSHA)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := hook(st, store.CleanupCommand, pr); err != nil {
+		return 0, err
+	}
+	_, err = dispatch(st, pr, round.ID, model)
+	return round.ID, err
 }
 
 func launch(st *store.Store, pr store.PR, model string) (bool, error) {

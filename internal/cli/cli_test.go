@@ -335,3 +335,12 @@ func TestA_finding_for_a_run_that_does_not_exist_is_an_error_with_a_way_out(t *t
 		t.Errorf("exit %d, want 1", code)
 	}
 }
+
+func TestA_round_the_page_opened_still_hands_the_session_what_to_recheck(t *testing.T) {
+	crc := keptFindingThenAuthorPushes(t)
+	crc("add", url)
+
+	out, _ := crc("add", url)
+
+	want(t, out, "n: 2", "prior_head_sha: aaa111", "Limiter is shared across tenants")
+}

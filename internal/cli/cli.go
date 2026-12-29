@@ -432,7 +432,12 @@ func add(a *app, args []string) error {
 	}
 	obj(a.out, "pr", "id", pr.ID, "repo", pr.Repo, "number", pr.Number, "title", pr.Title, "author", pr.Author, "state", pr.State)
 	obj(a.out, "round", "id", round.ID, "n", round.N, "head_sha", round.HeadSHA, "base_sha", round.BaseSHA, "status", status)
-	if opened && round.N > 1 {
+	// The web page opens a re-review round before its session starts, so an unreviewed round counts as new.
+	runs, err := a.st.Runs(round.ID)
+	if err != nil {
+		return err
+	}
+	if round.N > 1 && len(runs) == 0 {
 		return printCarried(a, round)
 	}
 	if opened {

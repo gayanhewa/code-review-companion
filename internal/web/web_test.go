@@ -641,3 +641,40 @@ func TestA_model_that_is_not_listed_is_not_dispatched(t *testing.T) {
 		t.Errorf("dispatched with %q", got)
 	}
 }
+
+func authorPushed(t *testing.T, st *store.Store) {
+	t.Helper()
+	st.Decide(1, "keep")
+	st.SetPRState(1, "re-review-needed")
+	fetch = func(url string) (gh.PR, error) {
+		return gh.PR{Repo: "acme/app", Number: 7, URL: url, Title: "Add rate limit", Author: "sam", HeadSHA: "bbb222", BaseSHA: "base00"}, nil
+	}
+	t.Cleanup(func() { fetch = gh.Fetch })
+}
+
+func TestStarting_a_re_review_opens_the_next_round_and_a_fresh_session(t *testing.T) {
+	st, _ := reviewInProgress(t)
+	post(t, st, "/round/1/dispatch", "", true)
+	authorPushed(t, st)
+	dir := t.TempDir()
+	os.WriteFile(dir+"/open", nil, 0o644)
+	st.SetSetting(store.SessionCommand, "test -e "+dir+"/open")
+	st.SetSetting(store.CleanupCommand, "rm "+dir+"/open")
+	st.SetSetting(store.DispatchCommand, "echo started >> "+dir+"/log")
+
+	_, before := get(t, st, "/round/1")
+	post(t, st, "/round/1/dispatch", "", true)
+
+	if !strings.Contains(before, ">Start re-review</button>") {
+		t.Error("round 1 does not offer a re-review")
+	}
+	if log, _ := os.ReadFile(dir + "/log"); string(log) != "started\n" {
+		t.Errorf("sessions started: %q", log)
+	}
+	_, body := get(t, st, "/round/2")
+	for _, s := range []string{"Asked for last round (1)", ">Review requested</button>"} {
+		if !strings.Contains(body, s) {
+			t.Errorf("round 2 missing %q", s)
+		}
+	}
+}
